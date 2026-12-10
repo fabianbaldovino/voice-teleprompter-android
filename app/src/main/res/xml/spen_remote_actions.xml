@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- S Pen Air actions (Samsung Galaxy S Ultra, Tab S, Fold with a Bluetooth S Pen). The S Pen framework turns the pen's
+     button and gestures into the key events below and sends them to the app in front, so they reach
+     MainActivity.dispatchKeyEvent and go through the same key bindings as any other remote. Over another app the
+     framework sends the pen's keys to that app instead. -->
+<remote-actions version="1.2">
+    <action
+        id="pause"
+        label="@string/key_action_pause"
+        priority="1"
+        trigger_key="SPACE">
+        <preference name="gesture" value="click" />
+    </action>
+    <action
+        id="back"
+        label="@string/key_action_back"
+        priority="2"
+        trigger_key="DPAD_LEFT">
+        <preference name="gesture" value="double_click|swipe_left" />
+    </action>
+    <action
+        id="forward"
+        label="@string/key_action_forward"
+        priority="3"
+        trigger_key="DPAD_RIGHT">
+        <preference name="gesture" value="swipe_right" />
+    </action>
+</remote-actions>

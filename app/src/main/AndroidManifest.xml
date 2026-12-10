@@ -55,6 +55,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- S Pen Air actions: the pen's button pauses, double press or swipe left goes back a line. -->
+            <intent-filter>
+                <action android:name="com.samsung.android.support.REMOTE_ACTION" />
+            </intent-filter>
+            <meta-data
+                android:name="com.samsung.android.support.REMOTE_ACTION"
+                android:resource="@xml/spen_remote_actions" />
             <!-- "Поделиться" from other apps: text or a file. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
