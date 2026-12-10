@@ -195,6 +195,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("fullScreenControlsHidden", false)
         set(v) = prefs.edit { putBoolean("fullScreenControlsHidden", v) }
 
+    /** Full-screen prompter text centred, for a phone under the lens of another camera. */
+    var fullScreenCentered: Boolean
+        get() = prefs.getBoolean("fullScreenCentered", false)
+        set(v) = prefs.edit { putBoolean("fullScreenCentered", v) }
+
     var fullScreenFontSp: Int
         get() = prefs.getInt("fullScreenFontSp", 30)
         set(v) = prefs.edit { putInt("fullScreenFontSp", v) }

@@ -5,4 +5,6 @@
     <string name="rehearsal_stop_cd">Parar de gravar</string>
     <string name="rehearsal_video_saved">Vídeo salvo na galeria (Movies/Suflyor)</string>
     <string name="rehearsal_camera_error">Câmera: %1$s</string>
+    <string name="rehearsal_centered_title">Centralizar o texto</string>
+    <string name="rehearsal_centered_hint">Cada linha no meio da tela, para o celular embaixo da lente de outra câmera</string>
 </resources>

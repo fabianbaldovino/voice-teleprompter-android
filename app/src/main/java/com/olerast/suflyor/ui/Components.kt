@@ -245,6 +245,7 @@ fun Prompter(
     mirrorY: Boolean = false,
     sidePadStartDp: Int = 20,
     sidePadEndDp: Int = 16,
+    centered: Boolean = false,
     onWordTap: (Int) -> Unit,
 ) {
     val highlight = App.instance.settings.wordHighlight
@@ -268,6 +269,7 @@ fun Prompter(
             v.wordHighlight = highlight
             v.mirrorX = mirrorX
             v.mirrorY = mirrorY
+            v.centered = centered
             v.setProgress(nextToken)
         },
         modifier = modifier,

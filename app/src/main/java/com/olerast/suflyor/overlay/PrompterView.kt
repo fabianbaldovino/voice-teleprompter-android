@@ -77,6 +77,14 @@ class PrompterView(context: Context) : View(context) {
             invalidate()
         }
 
+    /** Lines centred instead of starting at the left edge. */
+    var centered = false
+        set(v) {
+            if (field == v) return
+            field = v
+            rebuildLayout()
+        }
+
     private var nextToken = 0
     private var currentLine = 0
     private var posY = 0f
@@ -159,7 +167,7 @@ class PrompterView(context: Context) : View(context) {
             return
         }
         layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, w)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setAlignment(if (centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(0f, LINE_SPACING)
             .setIncludePad(false)
             .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
@@ -194,7 +202,12 @@ class PrompterView(context: Context) : View(context) {
                 val bottom = l.getLineBottom(currentLine).toFloat() - (LINE_SPACING - 1f) * lineHeightPx / LINE_SPACING
                 // The bar stands where the line starts: on the right for Hebrew and other right-to-left text.
                 val rtl = l.getParagraphDirection(currentLine) == android.text.Layout.DIR_RIGHT_TO_LEFT
-                val x = if (rtl) l.width + dp(9f) - dp(3.5f) else -dp(9f)
+                val x = when {
+                    // Centred lines start at different places: the bar follows the line's own left edge.
+                    centered -> l.getLineLeft(currentLine) - dp(9f)
+                    rtl -> l.width + dp(9f) - dp(3.5f)
+                    else -> -dp(9f)
+                }
                 markRect.set(x, top + dp(3f), x + dp(3.5f), bottom - dp(1f))
                 canvas.drawRoundRect(markRect, dp(2f), dp(2f), markPaint)
             }

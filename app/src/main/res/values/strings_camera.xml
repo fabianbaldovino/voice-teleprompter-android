@@ -6,4 +6,6 @@
     <string name="rehearsal_stop_cd">Stop recording</string>
     <string name="rehearsal_video_saved">Video saved to the gallery (Movies/Suflyor)</string>
     <string name="rehearsal_camera_error">Camera: %1$s</string>
+    <string name="rehearsal_centered_title">Center the text</string>
+    <string name="rehearsal_centered_hint">Each line in the middle of the screen, for a phone under the lens of another camera</string>
 </resources>

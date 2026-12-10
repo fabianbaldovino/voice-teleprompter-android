@@ -85,6 +85,7 @@ fun RehearsalScreen(onBack: () -> Unit) {
     var padStart by remember { mutableIntStateOf(s.fullScreenPadStartDp) }
     var padEnd by remember { mutableIntStateOf(s.fullScreenPadEndDp) }
     var showView by remember { mutableStateOf(false) }
+    var centered by remember { mutableStateOf(s.fullScreenCentered) }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val recorder = remember { FrontCameraRecorder(context.applicationContext) }
@@ -174,6 +175,7 @@ fun RehearsalScreen(onBack: () -> Unit) {
                 mirrorY = mirror.y,
                 sidePadStartDp = padStart,
                 sidePadEndDp = padEnd,
+                centered = centered,
                 onWordTap = { app.engine.jumpToToken(it) },
             )
             if (state.countdown > 0) {
@@ -279,6 +281,14 @@ fun RehearsalScreen(onBack: () -> Unit) {
                     colors = SliderDefaults.colors(thumbColor = Palette.Accent, activeTrackColor = Palette.Accent),
                     modifier = Modifier.padding(horizontal = 20.dp),
                 )
+                ToggleRow(
+                    stringResource(R.string.rehearsal_centered_title),
+                    stringResource(R.string.rehearsal_centered_hint),
+                    centered,
+                ) {
+                    centered = it
+                    s.fullScreenCentered = it
+                }
                 Text(
                     stringResource(R.string.settings_mirror_title),
                     style = MaterialTheme.typography.bodyLarge,
