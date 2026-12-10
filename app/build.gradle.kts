@@ -64,6 +64,15 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
         }
+        // A test build that installs from WhatsApp, the browser or a file manager in countries where Play Protect blocks
+        // sideloaded apps that declare an accessibility service (Brazil, India and others). src/sideload removes the
+        // service, so only the full-screen prompter works; the floating window over other apps does not.
+        create("sideload") {
+            initWith(getByName("debug"))
+            matchingFallbacks += "debug"
+            applicationIdSuffix = ".sideload"
+            versionNameSuffix = "-sideload"
+        }
         // Suflyor-<version>-lite.apk: the release build without speech models (about 100 MB smaller). Every language,
         // Russian, English and Turkish too, is a speech pack installed from Settings. Same package and key as the full
         // APK, so either installs over the other and keeps the scripts.

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "sideload" build only: without the accessibility service, Play Protect's sideloading check lets the APK install. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <service
+            android:name=".overlay.PrompterAccessibilityService"
+            tools:node="remove" />
+    </application>
+</manifest>
