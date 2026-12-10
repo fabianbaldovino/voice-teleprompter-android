@@ -4,6 +4,10 @@
 
     <!-- No INTERNET permission: the app cannot connect anywhere (see PRIVACY.md). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Recording video inside the app (full-screen prompter). Videos go to Movies/Suflyor through MediaStore. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

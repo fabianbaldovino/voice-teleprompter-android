@@ -1,7 +1,21 @@
 package com.olerast.suflyor.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.olerast.suflyor.camera.FrontCameraRecorder
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -71,6 +85,28 @@ fun RehearsalScreen(onBack: () -> Unit) {
     var padStart by remember { mutableIntStateOf(s.fullScreenPadStartDp) }
     var padEnd by remember { mutableIntStateOf(s.fullScreenPadEndDp) }
     var showView by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val recorder = remember { FrontCameraRecorder(context.applicationContext) }
+    var cameraOn by remember { mutableStateOf(false) }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) cameraOn = true
+    }
+    val toggleCamera = {
+        when {
+            cameraOn -> cameraOn = false
+            context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED -> cameraOn = true
+            else -> cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+    var showSaved by remember { mutableStateOf(false) }
+    LaunchedEffect(recorder.savedCount) {
+        if (recorder.savedCount > 0) {
+            showSaved = true
+            delay(3500)
+            showSaved = false
+        }
+    }
     DisposableEffect(Unit) {
         view.keepScreenOn = true
         if (app.engine.state.mode != SessionEngine.Mode.IN_APP) app.engine.start(SessionEngine.Mode.IN_APP)
@@ -92,6 +128,7 @@ fun RehearsalScreen(onBack: () -> Unit) {
         if (!hidden && !landscape) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusPart(state, onBack, Modifier.weight(1f))
+                CameraToggle(cameraOn, toggleCamera)
                 ViewPart(state, mirror, onView = { showView = true }, onHide = { setHidden(true) })
             }
         }
@@ -104,7 +141,29 @@ fun RehearsalScreen(onBack: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
         }
+        recorder.error?.let { error ->
+            Text(
+                stringResource(R.string.rehearsal_camera_error, error),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Palette.Danger,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+        }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (cameraOn) {
+                DisposableEffect(Unit) { onDispose { recorder.release() } }
+                AndroidView(
+                    factory = { ctx ->
+                        PreviewView(ctx).apply {
+                            scaleType = PreviewView.ScaleType.FILL_CENTER
+                            recorder.bind(lifecycleOwner, this)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // Dims the picture so the text stays readable over a bright background.
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+            }
             Prompter(
                 model = app.scripts.model,
                 nextToken = state.nextToken,
@@ -123,6 +182,18 @@ fun RehearsalScreen(onBack: () -> Unit) {
                     color = Palette.Accent,
                     fontSize = 96.sp,
                     fontWeight = FontWeight.Bold,
+                )
+            }
+            if (cameraOn) {
+                RecordButton(recorder, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+            }
+            if (showSaved) {
+                Text(
+                    stringResource(R.string.rehearsal_video_saved),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Palette.Text,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                        .clip(RoundedCornerShape(12.dp)).background(Palette.SurfaceHigh).padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
             if (hidden) {
@@ -144,6 +215,7 @@ fun RehearsalScreen(onBack: () -> Unit) {
                 ) {
                     StatusPart(state, onBack, Modifier.weight(1f))
                     Transport(state, compact = true, Modifier.padding(horizontal = 12.dp))
+                    CameraToggle(cameraOn, toggleCamera)
                     ViewPart(state, mirror, onView = { showView = true }, onHide = { setHidden(true) })
                 }
             } else {
@@ -269,6 +341,52 @@ private fun StatusPart(state: SessionEngine.State, onBack: () -> Unit, modifier:
             modifier = Modifier.weight(1f),
         )
         LevelMeter(state.levelDb, state.silencedBySystem == true || state.digitalSilence, Modifier.width(48.dp))
+    }
+}
+
+/** Shows the front camera behind the text, with a record button. */
+@Composable
+private fun CameraToggle(on: Boolean, onClick: () -> Unit) {
+    Spacer(Modifier.width(10.dp))
+    RoundIcon(
+        R.drawable.ic_videocam,
+        stringResource(R.string.rehearsal_camera_cd),
+        onClick,
+        size = 36.dp,
+        bg = if (on) Palette.Accent else Palette.SurfaceHigh,
+        tint = if (on) Palette.OnAccent else Palette.Text,
+    )
+}
+
+/** Red dot to start a take; a square and the running time while it records. */
+@Composable
+private fun RecordButton(recorder: FrontCameraRecorder, modifier: Modifier = Modifier) {
+    Row(
+        modifier.clip(RoundedCornerShape(32.dp)).background(Color.Black.copy(alpha = 0.5f))
+            .clickable { recorder.toggle() }.padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val description = stringResource(if (recorder.recording) R.string.rehearsal_stop_cd else R.string.rehearsal_record_cd)
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).background(Color.White).padding(4.dp)
+                .semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (recorder.recording) {
+                Box(Modifier.size(18.dp).clip(RoundedCornerShape(3.dp)).background(Palette.Danger))
+            } else {
+                Box(Modifier.fillMaxSize().clip(CircleShape).background(Palette.Danger))
+            }
+        }
+        if (recorder.recording) {
+            val t = recorder.elapsedSec
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "%d:%02d".format(t / 60, t % 60),
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+            )
+        }
     }
 }
 

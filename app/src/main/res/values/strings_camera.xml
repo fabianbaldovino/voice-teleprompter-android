@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Recording inside the app (fork). Translated so far into Brazilian Portuguese only. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="rehearsal_camera_cd">Front camera</string>
+    <string name="rehearsal_record_cd">Start recording</string>
+    <string name="rehearsal_stop_cd">Stop recording</string>
+    <string name="rehearsal_video_saved">Video saved to the gallery (Movies/Suflyor)</string>
+    <string name="rehearsal_camera_error">Camera: %1$s</string>
+</resources>

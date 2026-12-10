@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rehearsal_camera_cd">Câmera frontal</string>
+    <string name="rehearsal_record_cd">Começar a gravar</string>
+    <string name="rehearsal_stop_cd">Parar de gravar</string>
+    <string name="rehearsal_video_saved">Vídeo salvo na galeria (Movies/Suflyor)</string>
+    <string name="rehearsal_camera_error">Câmera: %1$s</string>
+</resources>
