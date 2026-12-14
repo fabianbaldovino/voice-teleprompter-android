@@ -4,7 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -88,9 +96,10 @@ object AppUpdater {
         return best?.takeIf { it.build > BuildConfig.BUILD_NUMBER }
     }
 
-    private fun changedScripts(context: Context): List<RemoteScript> {
+    /** Every script file now in roteiros/ on GitHub; isNew = never downloaded to this phone. Network: off the main thread. */
+    fun remoteScripts(context: Context): List<RemoteScript> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        // No folder (every script was deleted from GitHub): nothing to download.
+        // No folder (every script was deleted from GitHub): nothing there.
         val arr = try {
             JSONArray(get("https://api.github.com/repos/$REPO/contents/$FOLDER?ref=$BRANCH"))
         } catch (_: java.io.FileNotFoundException) {
@@ -98,14 +107,16 @@ object AppUpdater {
         }
         return (0 until arr.length()).map { arr.getJSONObject(it) }
             .filter { it.optString("type") == "file" && it.optString("name").endsWith(".txt") }
-            .mapNotNull { o ->
-                val path = o.getString("path")
-                val sha = o.getString("sha")
-                val saved = prefs.getString(path, null)
-                if (saved?.substringAfter('|') == sha) null else RemoteScript(path, o.getString("name"), sha, saved == null)
-            }
+            .map { o -> RemoteScript(o.getString("path"), o.getString("name"), o.getString("sha"), prefs.getString(o.getString("path"), null) == null) }
             .sortedBy { it.name }
     }
+
+    /** True when this exact version of the file is already in the app. */
+    fun isDownloaded(context: Context, s: RemoteScript): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(s.path, null)?.substringAfter('|') == s.sha
+
+    private fun changedScripts(context: Context): List<RemoteScript> =
+        remoteScripts(context).filterNot { isDownloaded(context, it) }
 
     /** Network: call off the main thread. */
     fun check(context: Context): Check = Check(newerRelease(), changedScripts(context))
@@ -343,7 +354,8 @@ fun UpdateDialog(scriptsOnly: Boolean = false, onDismiss: () -> Unit) {
     val s = state
     val busy = s is UpdateState.Downloading || s is UpdateState.SyncingScripts || s is UpdateState.Deleting
     AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
+        // The delete question needs an answer: a tap outside used to close it without one.
+        onDismissRequest = { if (!busy && s !is UpdateState.AskDelete && s !is UpdateState.AskToken) onDismiss() },
         containerColor = Palette.Surface,
         title = {
             Text(
@@ -465,3 +477,157 @@ fun UpdateDialog(scriptsOnly: Boolean = false, onDismiss: () -> Unit) {
     )
 }
 
+
+private sealed interface RemoteState {
+    data object Loading : RemoteState
+    data class Listing(val scripts: List<AppUpdater.RemoteScript>) : RemoteState
+    data class AskToken(val toDelete: List<AppUpdater.RemoteScript>, val wrong: Boolean) : RemoteState
+    data object Deleting : RemoteState
+    data class Done(val count: Int) : RemoteState
+    data class Failed(val message: String) : RemoteState
+}
+
+/** "Roteiros no GitHub": the files in roteiros/ now, to pick and delete from the repository at any time. */
+@Composable
+fun GitHubScriptsDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<RemoteState>(RemoteState.Loading) }
+    var marked by remember { mutableStateOf(emptySet<String>()) }
+    var tokenInput by remember { mutableStateOf("") }
+
+    fun load() {
+        state = RemoteState.Loading
+        scope.launch {
+            state = runCatching { withContext(Dispatchers.IO) { AppUpdater.remoteScripts(context) } }.fold(
+                onSuccess = { RemoteState.Listing(it) },
+                onFailure = { RemoteState.Failed("Não consegui falar com o GitHub. Confira a internet e tente de novo.") },
+            )
+        }
+    }
+    LaunchedEffect(Unit) { load() }
+
+    fun delete(list: List<AppUpdater.RemoteScript>, token: String) {
+        state = RemoteState.Deleting
+        scope.launch {
+            val e = runCatching { withContext(Dispatchers.IO) { AppUpdater.deleteFromGitHub(context, token, list) } }.exceptionOrNull()
+            when {
+                e == null -> {
+                    AppUpdater.saveToken(context, token)
+                    marked = emptySet()
+                    state = RemoteState.Done(list.size)
+                }
+                e is AppUpdater.BadToken -> {
+                    AppUpdater.saveToken(context, null)
+                    state = RemoteState.AskToken(list, wrong = true)
+                }
+                else -> state = RemoteState.Failed("Não consegui apagar do GitHub. Tente de novo mais tarde.")
+            }
+        }
+    }
+
+    val s = state
+    AlertDialog(
+        onDismissRequest = { if (s !is RemoteState.Deleting && s !is RemoteState.AskToken) onDismiss() },
+        containerColor = Palette.Surface,
+        title = {
+            Text(
+                when (s) {
+                    is RemoteState.AskToken -> "Chave do GitHub"
+                    is RemoteState.Done -> "Pronto"
+                    is RemoteState.Failed -> "Não deu certo"
+                    else -> "Roteiros no GitHub"
+                },
+            )
+        },
+        text = {
+            Column {
+                when (s) {
+                    RemoteState.Loading, RemoteState.Deleting -> {
+                        Text(if (s == RemoteState.Deleting) "Apagando do GitHub…" else "Lendo a pasta roteiros do GitHub…")
+                        Spacer(Modifier.height(12.dp))
+                        LinearProgressIndicator(Modifier.fillMaxWidth(), color = Palette.Accent)
+                    }
+                    is RemoteState.Listing -> if (s.scripts.isEmpty()) {
+                        Text("A pasta roteiros do GitHub está vazia.")
+                    } else {
+                        Text("Marque os que quer apagar do GitHub. Os que já estão no app continuam no app.", color = Palette.TextSecondary)
+                        Spacer(Modifier.height(8.dp))
+                        val all = s.scripts.map { it.path }.toSet()
+                        TextButton(onClick = { marked = if (marked.containsAll(all)) emptySet() else all }) {
+                            Text(if (marked.containsAll(all)) "Desmarcar todos" else "Marcar todos", color = Palette.Accent)
+                        }
+                        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                            s.scripts.forEach { r ->
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { marked = if (r.path in marked) marked - r.path else marked + r.path },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = r.path in marked,
+                                        onCheckedChange = { marked = if (r.path in marked) marked - r.path else marked + r.path },
+                                        colors = CheckboxDefaults.colors(checkedColor = Palette.Accent, checkmarkColor = Palette.OnAccent),
+                                    )
+                                    Column {
+                                        Text(r.name.removeSuffix(".txt"))
+                                        Text(
+                                            if (AppUpdater.isDownloaded(context, r)) "já está no app" else "ainda não baixado",
+                                            color = Palette.TextMuted,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    is RemoteState.AskToken -> {
+                        Text(
+                            if (s.wrong) "O GitHub recusou essa chave. Confira se ela tem permissão de escrita em Contents e cole de novo."
+                            else "Para apagar do GitHub, o app precisa de uma chave sua. Crie em github.com > Settings > Developer settings > Fine-grained tokens, só para o repositório voice-teleprompter-android, com Contents em Read and write. Cole aqui uma vez: ela fica guardada só neste celular.",
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        androidx.compose.material3.OutlinedTextField(
+                            value = tokenInput,
+                            onValueChange = { tokenInput = it.trim() },
+                            singleLine = true,
+                            label = { Text("github_pat_…") },
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    is RemoteState.Done -> Text(if (s.count == 1) "1 roteiro apagado do GitHub." else "${s.count} roteiros apagados do GitHub.")
+                    is RemoteState.Failed -> Text(s.message)
+                }
+            }
+        },
+        confirmButton = {
+            when (s) {
+                is RemoteState.Listing -> if (s.scripts.isNotEmpty()) {
+                    val list = s.scripts.filter { it.path in marked }
+                    TextButton(
+                        enabled = list.isNotEmpty(),
+                        onClick = {
+                            val token = AppUpdater.token(context)
+                            if (token != null) delete(list, token) else state = RemoteState.AskToken(list, wrong = false)
+                        },
+                    ) { Text(if (list.isEmpty()) "Apagar" else "Apagar ${list.size}", color = if (list.isEmpty()) Palette.TextMuted else Palette.Danger) }
+                } else {
+                    TextButton(onClick = onDismiss) { Text("OK", color = Palette.Text) }
+                }
+                is RemoteState.AskToken -> TextButton(onClick = { if (tokenInput.isNotBlank()) delete(s.toDelete, tokenInput) }) {
+                    Text("Apagar", color = Palette.Danger)
+                }
+                is RemoteState.Done -> TextButton(onClick = { load() }) { Text("Ver a pasta", color = Palette.Accent) }
+                RemoteState.Loading, RemoteState.Deleting -> {}
+                else -> TextButton(onClick = onDismiss) { Text("OK", color = Palette.Text) }
+            }
+        },
+        dismissButton = {
+            when (s) {
+                is RemoteState.Listing, is RemoteState.AskToken, is RemoteState.Done -> TextButton(onClick = onDismiss) {
+                    Text(if (s is RemoteState.Done) "Fechar" else "Cancelar", color = Palette.Text)
+                }
+                else -> {}
+            }
+        },
+    )
+}

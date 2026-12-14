@@ -69,6 +69,7 @@ fun LibraryScreen(
     var pendingDelete by remember { mutableStateOf<ScriptRepository.Meta?>(null) }
     var showUpdate by remember { mutableStateOf(false) }
     var showScriptsUpdate by remember { mutableStateOf(false) }
+    var showGitHubScripts by remember { mutableStateOf(false) }
     /** Ids marked for deleting; null = not in selection mode. */
     var selected by remember { mutableStateOf<Set<String>?>(null) }
     var confirmBulk by remember { mutableStateOf(false) }
@@ -157,6 +158,14 @@ fun LibraryScreen(
                                 },
                             )
                             if (com.olerast.suflyor.BuildConfig.UPDATER) {
+                                DropdownMenuItem(
+                                    text = { Text("Roteiros no GitHub (apagar)") },
+                                    leadingIcon = { Ic(R.drawable.ic_delete, null, tint = Palette.TextSecondary, size = 20.dp) },
+                                    onClick = {
+                                        showMenu = false
+                                        showGitHubScripts = true
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Baixar só roteiros novos") },
                                     leadingIcon = { Ic(R.drawable.ic_download, null, tint = Palette.Accent, size = 20.dp) },
@@ -289,6 +298,7 @@ fun LibraryScreen(
     }
 
     if (showUpdate) UpdateDialog(onDismiss = { showUpdate = false })
+    if (showGitHubScripts) GitHubScriptsDialog(onDismiss = { showGitHubScripts = false })
     if (showScriptsUpdate) UpdateDialog(scriptsOnly = true, onDismiss = { showScriptsUpdate = false })
 
     val bulk = selected
