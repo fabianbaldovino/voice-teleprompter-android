@@ -9,3 +9,4 @@ Trata o indicado como afilhado de quem indicou.
 E avisa o padrinho que deu tudo certo, com um obrigado.
 Quem é lembrado indica de novo.
 Quanto da sua venda vem de indicação? Chuta um número aqui.
+

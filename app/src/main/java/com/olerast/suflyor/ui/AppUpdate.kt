@@ -46,7 +46,8 @@ import java.net.URI
  * - the app: the newest release tagged build-N, published by scripts/publicar-atualizacao.ps1 from the same PC (same
  *   signing key), so it installs over the app and keeps the scripts;
  * - the scripts: every .txt in the repository's roteiros/ folder. A new file is added to the library, a changed file
- *   replaces the script it made before. Scripts deleted in the app are not brought back until their file changes.
+ *   replaces the script it made before. A script deleted in the app counts as not downloaded, so it comes back on the
+ *   next sync while its file is still in roteiros/ (delete the file from GitHub to stop that).
  * Texts are Portuguese only: this exists only in the fork's own build.
  */
 object AppUpdater {
@@ -107,13 +108,17 @@ object AppUpdater {
         }
         return (0 until arr.length()).map { arr.getJSONObject(it) }
             .filter { it.optString("type") == "file" && it.optString("name").endsWith(".txt") }
-            .map { o -> RemoteScript(o.getString("path"), o.getString("name"), o.getString("sha"), prefs.getString(o.getString("path"), null) == null) }
+            .map { o -> RemoteScript(o.getString("path"), o.getString("name"), o.getString("sha"), inLibrary(prefs.getString(o.getString("path"), null)) == null) }
             .sortedBy { it.name }
     }
 
-    /** True when this exact version of the file is already in the app. */
+    /** The saved "id|sha" record, or null when the script it made is no longer in the library (deleted in the app). */
+    private fun inLibrary(record: String?): String? =
+        record?.takeIf { r -> r.substringBefore('|').let { id -> App.instance.scripts.items.any { it.id == id } } }
+
+    /** True when this exact version of the file is in the app now. */
     fun isDownloaded(context: Context, s: RemoteScript): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(s.path, null)?.substringAfter('|') == s.sha
+        inLibrary(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(s.path, null))?.substringAfter('|') == s.sha
 
     private fun changedScripts(context: Context): List<RemoteScript> =
         remoteScripts(context).filterNot { isDownloaded(context, it) }
