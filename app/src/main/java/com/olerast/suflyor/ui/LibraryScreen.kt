@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,6 +65,7 @@ fun LibraryScreen(
     var query by remember { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<ScriptRepository.Meta?>(null) }
     val items = app.scripts.items.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
 
     Box(Modifier.fillMaxSize().background(Palette.Bg)) {
@@ -140,7 +143,12 @@ fun LibraryScreen(
                 }
             }
             items(items, key = { it.id }) { meta ->
-                ScriptCard(meta, current = meta.id == app.scripts.currentId, onClick = { onOpen(meta.id) })
+                ScriptCard(
+                    meta,
+                    current = meta.id == app.scripts.currentId,
+                    onClick = { onOpen(meta.id) },
+                    onDelete = { pendingDelete = meta },
+                )
             }
             if (items.isEmpty() && query.isBlank()) {
                 // No scripts at all: "Nothing found" would read like a failed search, so offer the first steps instead.
@@ -183,6 +191,24 @@ fun LibraryScreen(
                 .clip(RoundedCornerShape(20.dp)).background(Palette.Accent).clickable { showAdd = true },
             contentAlignment = Alignment.Center,
         ) { Ic(R.drawable.ic_plus, stringResource(R.string.library_cd_add), tint = Palette.OnAccent, size = 30.dp) }
+    }
+
+    pendingDelete?.let { meta ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            containerColor = Palette.Surface,
+            title = { Text(stringResource(R.string.script_delete_title)) },
+            text = { Text(stringResource(R.string.script_delete_message, meta.title)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    app.scripts.delete(meta.id)
+                }) { Text(stringResource(R.string.common_delete), color = Palette.Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.common_cancel), color = Palette.Text) }
+            },
+        )
     }
 
     if (showAdd) {
@@ -236,11 +262,11 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun ScriptCard(meta: ScriptRepository.Meta, current: Boolean, onClick: () -> Unit) {
+private fun ScriptCard(meta: ScriptRepository.Meta, current: Boolean, onClick: () -> Unit, onDelete: () -> Unit) {
     val wpm = App.instance.settings.autoScrollWpm
     val secs = if (wpm > 0) (meta.words * 60 + wpm - 1) / wpm else 0
     Card(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth(), onClick = onClick) {
-        Row(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 18.dp, end = 4.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(meta.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
@@ -251,6 +277,9 @@ private fun ScriptCard(meta: ScriptRepository.Meta, current: Boolean, onClick: (
                 )
             }
             if (current) StatusDot(Palette.Accent)
+            IconButton(onClick = onDelete) {
+                Ic(R.drawable.ic_delete, stringResource(R.string.common_delete), tint = Palette.TextMuted, size = 22.dp)
+            }
         }
     }
 }
