@@ -66,6 +66,7 @@ fun LibraryScreen(
     var showAdd by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<ScriptRepository.Meta?>(null) }
+    var showUpdate by remember { mutableStateOf(false) }
     val items = app.scripts.items.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
 
     Box(Modifier.fillMaxSize().background(Palette.Bg)) {
@@ -108,6 +109,16 @@ fun LibraryScreen(
                                     onRestore()
                                 },
                             )
+                            if (com.olerast.suflyor.BuildConfig.UPDATER) {
+                                DropdownMenuItem(
+                                    text = { Text("Atualizar app") },
+                                    leadingIcon = { Ic(R.drawable.ic_replay, null, tint = Palette.Accent, size = 20.dp) },
+                                    onClick = {
+                                        showMenu = false
+                                        showUpdate = true
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -192,6 +203,8 @@ fun LibraryScreen(
             contentAlignment = Alignment.Center,
         ) { Ic(R.drawable.ic_plus, stringResource(R.string.library_cd_add), tint = Palette.OnAccent, size = 30.dp) }
     }
+
+    if (showUpdate) UpdateDialog(onDismiss = { showUpdate = false })
 
     pendingDelete?.let { meta ->
         AlertDialog(

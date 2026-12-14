@@ -21,6 +21,11 @@ fun signingValue(env: String, prop: String): String? = System.getenv(env) ?: key
 
 val releaseStoreFile = signingValue("SUFLYOR_KEYSTORE_FILE", "storeFile")
 
+fun gitCommitCount(): Int = runCatching {
+    val p = ProcessBuilder("git", "rev-list", "--count", "HEAD").directory(rootDir).redirectErrorStream(true).start()
+    p.inputStream.bufferedReader().readText().trim().toInt()
+}.getOrDefault(0)
+
 android {
     namespace = "com.olerast.suflyor"
     compileSdk = 36
@@ -36,6 +41,9 @@ android {
         }
         // Russian, English and Turkish models are inside the APK; the lite build leaves them out (see below).
         buildConfigField("boolean", "BUNDLED_MODELS", "true")
+        buildConfigField("boolean", "UPDATER", "false")
+        // Commit count: the updater compares it with the build-N tags on GitHub (scripts/publicar-atualizacao.ps1).
+        buildConfigField("int", "BUILD_NUMBER", gitCommitCount().toString())
     }
 
     signingConfigs {
@@ -57,6 +65,9 @@ android {
             // Installs next to the release app, so testing never touches the real script library.
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            // "Atualizar app" in the library menu: downloads the newest build-N release of this fork from GitHub.
+            // Only this build type gets the INTERNET permission (src/debug/AndroidManifest.xml).
+            buildConfigField("boolean", "UPDATER", "true")
         }
         release {
             isMinifyEnabled = true
