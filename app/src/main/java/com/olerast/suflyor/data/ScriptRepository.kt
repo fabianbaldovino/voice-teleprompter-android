@@ -109,6 +109,23 @@ class ScriptRepository(context: Context, private val settings: Settings) {
         }
     }
 
+    /**
+     * Saves a script synced from GitHub (RoteirosSync) without making it current: replaces script [id] when it is still in
+     * the library, otherwise adds a new one. [order] 0 is placed on top of the scripts added in the same sync.
+     * @return the script's id, or null when it couldn't be saved.
+     */
+    fun putSynced(id: String?, doc: ScriptDocument, order: Int): String? {
+        if (id != null && items.any { it.id == id }) {
+            update(id, doc)
+            return id
+        }
+        val newId = newId()
+        val now = System.currentTimeMillis()
+        val meta = write(newId, doc, createdAt = now - order, updatedAt = now - order) ?: return null
+        items = LibraryIndex.put(items, meta, Meta::id, Meta::updatedAt)
+        return newId
+    }
+
     /** Re-reads the library list (after [writeAll]). */
     fun refresh() {
         items = loadAllMeta()

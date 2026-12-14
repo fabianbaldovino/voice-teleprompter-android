@@ -22,7 +22,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.olerast.suflyor.App
 import com.olerast.suflyor.BuildConfig
+import com.olerast.suflyor.doc.PlainTextImporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,26 +34,46 @@ import java.net.HttpURLConnection
 import java.net.URI
 
 /**
- * Personal-fork updater (debug build only, see BuildConfig.UPDATER): looks for the newest release tagged build-N on
- * GitHub, downloads its APK and opens the system installer. Releases are published by scripts/publicar-atualizacao.ps1,
- * built and signed on the same PC, so the update installs over the app and keeps the scripts.
- * Texts are Portuguese only: this button exists only in the fork's own build.
+ * Personal-fork updater (debug build only, see BuildConfig.UPDATER). Two things come from GitHub:
+ * - the app: the newest release tagged build-N, published by scripts/publicar-atualizacao.ps1 from the same PC (same
+ *   signing key), so it installs over the app and keeps the scripts;
+ * - the scripts: every .txt in the repository's roteiros/ folder. A new file is added to the library, a changed file
+ *   replaces the script it made before. Scripts deleted in the app are not brought back until their file changes.
+ * Texts are Portuguese only: this exists only in the fork's own build.
  */
 object AppUpdater {
     private const val REPO = "fabianbaldovino/voice-teleprompter-android"
+    private const val BRANCH = "main"
     private const val TAG_PREFIX = "build-"
     private const val ASSET = "Suflyor-atualizacao.apk"
+    private const val FOLDER = "roteiros"
+    private const val PREFS = "roteiros_sync"
 
     data class Release(val build: Int, val url: String, val notes: String)
 
-    /** Newest build-N release with the APK attached, or null when there is none. Network: call off the main thread. */
-    fun latest(): Release? {
-        val conn = URI("https://api.github.com/repos/$REPO/releases?per_page=30").toURL().openConnection() as HttpURLConnection
+    /** One file of roteiros/ that is new or changed since the last sync. */
+    data class RemoteScript(val path: String, val name: String, val sha: String, val isNew: Boolean)
+
+    data class Check(val release: Release?, val scripts: List<RemoteScript>) {
+        val hasNews get() = release != null || scripts.isNotEmpty()
+    }
+
+    /** Set by the check made when the library opens: shows a dot on the menu. */
+    var news by mutableStateOf<Check?>(null)
+        private set
+    private var checkedOnStart = false
+
+    private fun get(url: String, accept: String = "application/vnd.github+json"): String {
+        val conn = URI(url).toURL().openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 20_000
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        val arr = JSONArray(body)
+        conn.setRequestProperty("Accept", accept)
+        return conn.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }
+    }
+
+    /** Newest build-N release newer than this app, or null. Network: call off the main thread. */
+    private fun newerRelease(): Release? {
+        val arr = JSONArray(get("https://api.github.com/repos/$REPO/releases?per_page=30"))
         var best: Release? = null
         for (i in 0 until arr.length()) {
             val r = arr.getJSONObject(i)
@@ -63,10 +85,69 @@ object AppUpdater {
                 .firstOrNull { it.optString("name") == ASSET }?.optString("browser_download_url") ?: continue
             if (best == null || n > best.build) best = Release(n, url, r.optString("body").trim())
         }
-        return best
+        return best?.takeIf { it.build > BuildConfig.BUILD_NUMBER }
     }
 
-    fun apkFile(context: Context, build: Int) = File(File(context.cacheDir, "updates"), "build-$build.apk")
+    private fun changedScripts(context: Context): List<RemoteScript> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val arr = JSONArray(get("https://api.github.com/repos/$REPO/contents/$FOLDER?ref=$BRANCH"))
+        return (0 until arr.length()).map { arr.getJSONObject(it) }
+            .filter { it.optString("type") == "file" && it.optString("name").endsWith(".txt") }
+            .mapNotNull { o ->
+                val path = o.getString("path")
+                val sha = o.getString("sha")
+                val saved = prefs.getString(path, null)
+                if (saved?.substringAfter('|') == sha) null else RemoteScript(path, o.getString("name"), sha, saved == null)
+            }
+            .sortedBy { it.name }
+    }
+
+    /** Network: call off the main thread. */
+    fun check(context: Context): Check = Check(newerRelease(), changedScripts(context))
+
+    /** Once per app start, quietly: a failed check (no internet) just shows no dot. */
+    suspend fun checkOnStart(context: Context) {
+        if (checkedOnStart) return
+        checkedOnStart = true
+        news = runCatching { withContext(Dispatchers.IO) { check(context) } }.getOrNull()
+    }
+
+    fun clearNews() {
+        news = null
+    }
+
+    /** "[Reel 11. Título]" on the first line is the title; the rest is the script, one paragraph per line. */
+    private fun parseScript(text: String, fallbackTitle: String) = run {
+        val lines = text.trimStart(0xFEFF.toChar()).replace("\r\n", "\n").trim().lines()
+        val first = lines.firstOrNull()?.trim().orEmpty()
+        if (first.startsWith("[") && first.endsWith("]")) {
+            PlainTextImporter.parse(lines.drop(1).joinToString("\n"), first.removeSurrounding("[", "]").trim())
+        } else {
+            PlainTextImporter.parse(text, fallbackTitle)
+        }
+    }
+
+    /** Downloads the changed scripts and saves them in the library. @return how many were saved. */
+    suspend fun syncScripts(context: Context, scripts: List<RemoteScript>): Int {
+        val texts = withContext(Dispatchers.IO) {
+            scripts.map { s ->
+                s to get("https://api.github.com/repos/$REPO/contents/${s.path}?ref=$BRANCH", "application/vnd.github.raw")
+            }
+        }
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        var saved = 0
+        texts.forEachIndexed { i, (s, text) ->
+            val doc = parseScript(text, s.name.removeSuffix(".txt"))
+            if (doc.paragraphs.isEmpty()) return@forEachIndexed
+            val oldId = prefs.getString(s.path, null)?.substringBefore('|')
+            val id = App.instance.scripts.putSynced(oldId, doc, order = i) ?: return@forEachIndexed
+            prefs.edit().putString(s.path, "$id|${s.sha}").apply()
+            saved++
+        }
+        return saved
+    }
+
+    private fun apkFile(context: Context, build: Int) = File(File(context.cacheDir, "updates"), "build-$build.apk")
 
     /** Downloads to a .part file first, so a cut connection never leaves a broken APK behind. */
     fun download(context: Context, release: Release, onProgress: (Float) -> Unit): File {
@@ -118,10 +199,21 @@ object AppUpdater {
 private sealed interface UpdateState {
     data object Checking : UpdateState
     data object UpToDate : UpdateState
-    data class Available(val release: AppUpdater.Release) : UpdateState
-    data class Downloading(val progress: Float) : UpdateState
+    data class Found(val check: AppUpdater.Check) : UpdateState
+    data object SyncingScripts : UpdateState
+    data class ScriptsDone(val count: Int) : UpdateState
+    data class Downloading(val progress: Float, val scriptsSaved: Int) : UpdateState
     data class NeedsPermission(val release: AppUpdater.Release) : UpdateState
     data class Failed(val message: String) : UpdateState
+}
+
+private fun scriptsLine(scripts: List<AppUpdater.RemoteScript>): String {
+    val novos = scripts.count { it.isNew }
+    val alterados = scripts.size - novos
+    return listOfNotNull(
+        novos.takeIf { it > 0 }?.let { if (it == 1) "1 roteiro novo" else "$it roteiros novos" },
+        alterados.takeIf { it > 0 }?.let { if (it == 1) "1 roteiro atualizado" else "$it roteiros atualizados" },
+    ).joinToString(" e ")
 }
 
 @Composable
@@ -131,38 +223,52 @@ fun UpdateDialog(onDismiss: () -> Unit) {
     var state by remember { mutableStateOf<UpdateState>(UpdateState.Checking) }
 
     LaunchedEffect(Unit) {
-        state = runCatching { withContext(Dispatchers.IO) { AppUpdater.latest() } }.fold(
-            onSuccess = { r -> if (r != null && r.build > BuildConfig.BUILD_NUMBER) UpdateState.Available(r) else UpdateState.UpToDate },
+        state = runCatching { withContext(Dispatchers.IO) { AppUpdater.check(context) } }.fold(
+            onSuccess = { c -> if (c.hasNews) UpdateState.Found(c) else UpdateState.UpToDate },
             onFailure = { UpdateState.Failed("Não consegui falar com o GitHub. Confira a internet e tente de novo.") },
         )
     }
 
-    fun downloadAndInstall(release: AppUpdater.Release) {
-        state = UpdateState.Downloading(0f)
+    fun installApp(release: AppUpdater.Release, scriptsSaved: Int) {
+        state = UpdateState.Downloading(0f, scriptsSaved)
         scope.launch {
             val apk = runCatching {
                 withContext(Dispatchers.IO) {
-                    AppUpdater.download(context, release) { p -> scope.launch { state = UpdateState.Downloading(p) } }
+                    AppUpdater.download(context, release) { p -> scope.launch { state = UpdateState.Downloading(p, scriptsSaved) } }
                 }
             }.getOrElse {
-                state = UpdateState.Failed("O download falhou. Tente de novo.")
+                state = UpdateState.Failed("O download do app falhou. Tente de novo.")
                 return@launch
             }
             if (AppUpdater.install(context, apk)) onDismiss() else state = UpdateState.NeedsPermission(release)
         }
     }
 
+    fun update(check: AppUpdater.Check) {
+        state = UpdateState.SyncingScripts
+        scope.launch {
+            val saved = if (check.scripts.isEmpty()) 0 else runCatching { AppUpdater.syncScripts(context, check.scripts) }.getOrElse {
+                state = UpdateState.Failed("Não consegui baixar os roteiros. Tente de novo.")
+                return@launch
+            }
+            AppUpdater.clearNews()
+            if (check.release != null) installApp(check.release, saved) else state = UpdateState.ScriptsDone(saved)
+        }
+    }
+
     val s = state
+    val busy = s is UpdateState.Downloading || s is UpdateState.SyncingScripts
     AlertDialog(
-        onDismissRequest = { if (s !is UpdateState.Downloading) onDismiss() },
+        onDismissRequest = { if (!busy) onDismiss() },
         containerColor = Palette.Surface,
         title = {
             Text(
                 when (s) {
-                    is UpdateState.Available -> "Nova versão disponível"
-                    UpdateState.UpToDate -> "O app está atualizado"
+                    is UpdateState.Found -> "Tem novidade"
+                    UpdateState.UpToDate -> "Está tudo atualizado"
+                    is UpdateState.ScriptsDone -> "Roteiros atualizados"
                     is UpdateState.Failed -> "Não deu certo"
-                    else -> "Atualizar app"
+                    else -> "Atualizar"
                 },
             )
         },
@@ -170,20 +276,35 @@ fun UpdateDialog(onDismiss: () -> Unit) {
             Column {
                 when (s) {
                     UpdateState.Checking -> {
-                        Text("Procurando atualização no GitHub…")
+                        Text("Procurando novidades no GitHub…")
                         Spacer(Modifier.height(12.dp))
                         LinearProgressIndicator(Modifier.fillMaxWidth(), color = Palette.Accent)
                     }
-                    UpdateState.UpToDate -> Text("Você já tem a versão mais nova (build ${BuildConfig.BUILD_NUMBER}).")
-                    is UpdateState.Available -> {
-                        Text("Build ${s.release.build} (você tem a ${BuildConfig.BUILD_NUMBER}). Seus textos continuam salvos.")
-                        if (s.release.notes.isNotBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            Text(s.release.notes, color = Palette.TextSecondary)
+                    UpdateState.UpToDate -> Text("Você já tem a versão mais nova do app (build ${BuildConfig.BUILD_NUMBER}) e todos os roteiros.")
+                    is UpdateState.Found -> {
+                        if (s.check.scripts.isNotEmpty()) {
+                            Text("${scriptsLine(s.check.scripts)}.")
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        s.check.release?.let { r ->
+                            Text("Nova versão do app: build ${r.build} (você tem a ${BuildConfig.BUILD_NUMBER}). Seus textos continuam salvos.")
+                            if (r.notes.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(r.notes, color = Palette.TextSecondary)
+                            }
                         }
                     }
+                    UpdateState.SyncingScripts -> {
+                        Text("Baixando os roteiros…")
+                        Spacer(Modifier.height(12.dp))
+                        LinearProgressIndicator(Modifier.fillMaxWidth(), color = Palette.Accent)
+                    }
+                    is UpdateState.ScriptsDone -> Text(
+                        if (s.count == 1) "1 roteiro foi salvo na biblioteca." else "${s.count} roteiros foram salvos na biblioteca.",
+                    )
                     is UpdateState.Downloading -> {
-                        Text("Baixando… ${(s.progress * 100).toInt()}%")
+                        if (s.scriptsSaved > 0) Text("Roteiros salvos: ${s.scriptsSaved}.")
+                        Text("Baixando o app… ${(s.progress * 100).toInt()}%")
                         Spacer(Modifier.height(12.dp))
                         LinearProgressIndicator({ s.progress }, Modifier.fillMaxWidth(), color = Palette.Accent)
                     }
@@ -196,18 +317,18 @@ fun UpdateDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             when (s) {
-                is UpdateState.Available -> TextButton(onClick = { downloadAndInstall(s.release) }) {
-                    Text("Baixar e instalar", color = Palette.Accent)
+                is UpdateState.Found -> TextButton(onClick = { update(s.check) }) {
+                    Text(if (s.check.release != null) "Atualizar tudo" else "Baixar roteiros", color = Palette.Accent)
                 }
-                is UpdateState.NeedsPermission -> TextButton(onClick = { downloadAndInstall(s.release) }) {
+                is UpdateState.NeedsPermission -> TextButton(onClick = { installApp(s.release, 0) }) {
                     Text("Instalar", color = Palette.Accent)
                 }
-                is UpdateState.Downloading, UpdateState.Checking -> {}
+                is UpdateState.Downloading, UpdateState.Checking, UpdateState.SyncingScripts -> {}
                 else -> TextButton(onClick = onDismiss) { Text("OK", color = Palette.Text) }
             }
         },
         dismissButton = {
-            if (s is UpdateState.Available || s is UpdateState.NeedsPermission || s is UpdateState.Checking) {
+            if (s is UpdateState.Found || s is UpdateState.NeedsPermission || s is UpdateState.Checking) {
                 TextButton(onClick = onDismiss) { Text("Cancelar", color = Palette.Text) }
             }
         },

@@ -67,6 +67,10 @@ fun LibraryScreen(
     var showMenu by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<ScriptRepository.Meta?>(null) }
     var showUpdate by remember { mutableStateOf(false) }
+    if (com.olerast.suflyor.BuildConfig.UPDATER) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        androidx.compose.runtime.LaunchedEffect(Unit) { AppUpdater.checkOnStart(context) }
+    }
     val items = app.scripts.items.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
 
     Box(Modifier.fillMaxSize().background(Palette.Bg)) {
@@ -87,6 +91,9 @@ fun LibraryScreen(
                     Box {
                         IconButton(onClick = { showMenu = true }) {
                             Ic(R.drawable.ic_more, stringResource(R.string.library_cd_menu), tint = Palette.TextSecondary)
+                        }
+                        if (AppUpdater.news?.hasNews == true) {
+                            Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp)) { StatusDot(Palette.Accent, 9.dp) }
                         }
                         DropdownMenu(
                             expanded = showMenu,
@@ -111,12 +118,35 @@ fun LibraryScreen(
                             )
                             if (com.olerast.suflyor.BuildConfig.UPDATER) {
                                 DropdownMenuItem(
-                                    text = { Text("Atualizar app") },
+                                    text = { Text("Atualizar app e roteiros") },
                                     leadingIcon = { Ic(R.drawable.ic_replay, null, tint = Palette.Accent, size = 20.dp) },
                                     onClick = {
                                         showMenu = false
                                         showUpdate = true
                                     },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            AppUpdater.news?.takeIf { it.hasNews }?.let { news ->
+                item {
+                    Card(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(), onClick = { showUpdate = true }) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Palette.AccentSoft), contentAlignment = Alignment.Center) {
+                                Ic(R.drawable.ic_replay, null, tint = Palette.Accent, size = 22.dp)
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Tem novidade no GitHub", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    listOfNotNull(
+                                        news.scripts.size.takeIf { it > 0 }?.let { if (it == 1) "1 roteiro" else "$it roteiros" },
+                                        news.release?.let { "nova versão do app" },
+                                    ).joinToString(" e ") + ". Toque para atualizar.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Palette.TextSecondary,
                                 )
                             }
                         }
