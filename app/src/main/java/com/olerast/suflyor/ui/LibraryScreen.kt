@@ -2,6 +2,7 @@ package com.olerast.suflyor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +68,10 @@ fun LibraryScreen(
     var showMenu by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<ScriptRepository.Meta?>(null) }
     var showUpdate by remember { mutableStateOf(false) }
+    /** Ids marked for deleting; null = not in selection mode. */
+    var selected by remember { mutableStateOf<Set<String>?>(null) }
+    var confirmBulk by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = selected != null) { selected = null }
     if (com.olerast.suflyor.BuildConfig.UPDATER) {
         val context = androidx.compose.ui.platform.LocalContext.current
         androidx.compose.runtime.LaunchedEffect(Unit) { AppUpdater.checkOnStart(context) }
@@ -78,7 +83,27 @@ fun LibraryScreen(
             Modifier.fillMaxSize().statusBarsPadding(),
             contentPadding = PaddingValues(bottom = 120.dp),
         ) {
-            item {
+            val sel = selected
+            if (sel != null) item {
+                // Selection mode: tap cards to mark them, then delete them all at once.
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { selected = null }) {
+                        Ic(R.drawable.ic_back, stringResource(R.string.common_cancel), tint = Palette.TextSecondary)
+                    }
+                    Text(
+                        if (sel.size == 1) "1 selecionado" else "${sel.size} selecionados",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val allIds = items.map { it.id }.toSet()
+                    TextButton(onClick = { selected = if (sel.containsAll(allIds)) emptySet() else sel + allIds }) {
+                        Text(if (allIds.isNotEmpty() && sel.containsAll(allIds)) "Nenhum" else "Todos", color = Palette.Accent)
+                    }
+                    IconButton(onClick = { if (sel.isNotEmpty()) confirmBulk = true }, enabled = sel.isNotEmpty()) {
+                        Ic(R.drawable.ic_delete, stringResource(R.string.common_delete), tint = if (sel.isNotEmpty()) Palette.Danger else Palette.TextMuted)
+                    }
+                }
+            } else item {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         stringResource(R.string.library_title),
@@ -100,6 +125,14 @@ fun LibraryScreen(
                             onDismissRequest = { showMenu = false },
                             containerColor = Palette.SurfaceHigh,
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("Selecionar vários") },
+                                leadingIcon = { Ic(R.drawable.ic_delete, null, tint = Palette.TextSecondary, size = 20.dp) },
+                                onClick = {
+                                    showMenu = false
+                                    selected = emptySet()
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.settings_backup_title)) },
                                 leadingIcon = { Ic(R.drawable.ic_file, null, tint = Palette.TextSecondary, size = 20.dp) },
@@ -184,10 +217,16 @@ fun LibraryScreen(
                 }
             }
             items(items, key = { it.id }) { meta ->
+                val sel = selected
                 ScriptCard(
                     meta,
                     current = meta.id == app.scripts.currentId,
-                    onClick = { onOpen(meta.id) },
+                    checked = sel?.contains(meta.id),
+                    onClick = {
+                        if (sel == null) onOpen(meta.id)
+                        else selected = if (meta.id in sel) sel - meta.id else sel + meta.id
+                    },
+                    onLongClick = { selected = (sel ?: emptySet()) + meta.id },
                     onDelete = { pendingDelete = meta },
                 )
             }
@@ -235,6 +274,26 @@ fun LibraryScreen(
     }
 
     if (showUpdate) UpdateDialog(onDismiss = { showUpdate = false })
+
+    val bulk = selected
+    if (confirmBulk && bulk != null) {
+        AlertDialog(
+            onDismissRequest = { confirmBulk = false },
+            containerColor = Palette.Surface,
+            title = { Text(if (bulk.size == 1) "Excluir 1 roteiro?" else "Excluir ${bulk.size} roteiros?") },
+            text = { Text("Eles saem da biblioteca do app. Não dá para desfazer.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBulk = false
+                    selected = null
+                    bulk.forEach { app.scripts.delete(it) }
+                }) { Text(stringResource(R.string.common_delete), color = Palette.Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBulk = false }) { Text(stringResource(R.string.common_cancel), color = Palette.Text) }
+            },
+        )
+    }
 
     pendingDelete?.let { meta ->
         AlertDialog(
@@ -305,10 +364,22 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun ScriptCard(meta: ScriptRepository.Meta, current: Boolean, onClick: () -> Unit, onDelete: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun ScriptCard(
+    meta: ScriptRepository.Meta,
+    current: Boolean,
+    checked: Boolean?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onDelete: () -> Unit,
+) {
     val wpm = App.instance.settings.autoScrollWpm
     val secs = if (wpm > 0) (meta.words * 60 + wpm - 1) / wpm else 0
-    Card(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth(), onClick = onClick) {
+    // Long press starts selecting several scripts to delete them together.
+    Card(
+        Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+    ) {
         Row(Modifier.padding(start = 18.dp, end = 4.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(meta.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -320,8 +391,16 @@ private fun ScriptCard(meta: ScriptRepository.Meta, current: Boolean, onClick: (
                 )
             }
             if (current) StatusDot(Palette.Accent)
-            IconButton(onClick = onDelete) {
-                Ic(R.drawable.ic_delete, stringResource(R.string.common_delete), tint = Palette.TextMuted, size = 22.dp)
+            if (checked != null) {
+                androidx.compose.material3.Checkbox(
+                    checked = checked,
+                    onCheckedChange = { onClick() },
+                    colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = Palette.Accent, checkmarkColor = Palette.OnAccent),
+                )
+            } else {
+                IconButton(onClick = onDelete) {
+                    Ic(R.drawable.ic_delete, stringResource(R.string.common_delete), tint = Palette.TextMuted, size = 22.dp)
+                }
             }
         }
     }
