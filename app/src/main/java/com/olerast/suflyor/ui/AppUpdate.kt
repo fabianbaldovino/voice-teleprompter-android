@@ -354,8 +354,8 @@ fun UpdateDialog(scriptsOnly: Boolean = false, onDismiss: () -> Unit) {
     val s = state
     val busy = s is UpdateState.Downloading || s is UpdateState.SyncingScripts || s is UpdateState.Deleting
     AlertDialog(
-        // The delete question needs an answer: a tap outside used to close it without one.
-        onDismissRequest = { if (!busy && s !is UpdateState.AskDelete && s !is UpdateState.AskToken) onDismiss() },
+        // A tap outside the delete question keeps the files on GitHub: "Roteiros no GitHub" in the menu deletes them later.
+        onDismissRequest = { if (!busy) onDismiss() },
         containerColor = Palette.Surface,
         title = {
             Text(
