@@ -110,6 +110,9 @@ object AppUpdater {
     /** Network: call off the main thread. */
     fun check(context: Context): Check = Check(newerRelease(), changedScripts(context))
 
+    /** Only the scripts, for the "Baixar roteiros novos" button. Network: call off the main thread. */
+    fun checkScripts(context: Context): Check = Check(null, changedScripts(context))
+
     /** Once per app start, quietly: a failed check (no internet) just shows no dot. */
     suspend fun checkOnStart(context: Context) {
         if (checkedOnStart) return
@@ -269,13 +272,13 @@ private fun scriptsLine(scripts: List<AppUpdater.RemoteScript>): String {
 }
 
 @Composable
-fun UpdateDialog(onDismiss: () -> Unit) {
+fun UpdateDialog(scriptsOnly: Boolean = false, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateState>(UpdateState.Checking) }
 
     LaunchedEffect(Unit) {
-        state = runCatching { withContext(Dispatchers.IO) { AppUpdater.check(context) } }.fold(
+        state = runCatching { withContext(Dispatchers.IO) { if (scriptsOnly) AppUpdater.checkScripts(context) else AppUpdater.check(context) } }.fold(
             onSuccess = { c -> if (c.hasNews) UpdateState.Found(c) else UpdateState.UpToDate },
             onFailure = { UpdateState.Failed("Não consegui falar com o GitHub. Confira a internet e tente de novo.") },
         )
@@ -346,7 +349,7 @@ fun UpdateDialog(onDismiss: () -> Unit) {
             Text(
                 when (s) {
                     is UpdateState.Found -> "Tem novidade"
-                    UpdateState.UpToDate -> "Está tudo atualizado"
+                    UpdateState.UpToDate -> if (scriptsOnly) "Nenhum roteiro novo" else "Está tudo atualizado"
                     is UpdateState.ScriptsDone -> "Roteiros atualizados"
                     is UpdateState.AskDelete -> "Apagar do GitHub?"
                     is UpdateState.AskToken -> "Chave do GitHub"
@@ -360,11 +363,11 @@ fun UpdateDialog(onDismiss: () -> Unit) {
             Column {
                 when (s) {
                     UpdateState.Checking -> {
-                        Text("Procurando novidades no GitHub…")
+                        Text(if (scriptsOnly) "Procurando roteiros novos no GitHub…" else "Procurando novidades no GitHub…")
                         Spacer(Modifier.height(12.dp))
                         LinearProgressIndicator(Modifier.fillMaxWidth(), color = Palette.Accent)
                     }
-                    UpdateState.UpToDate -> Text("Você já tem a versão mais nova do app (build ${BuildConfig.BUILD_NUMBER}) e todos os roteiros.")
+                    UpdateState.UpToDate -> if (scriptsOnly) Text("Não há roteiros novos no GitHub. Você já tem todos.") else Text("Você já tem a versão mais nova do app (build ${BuildConfig.BUILD_NUMBER}) e todos os roteiros.")
                     is UpdateState.Found -> {
                         if (s.check.scripts.isNotEmpty()) {
                             Text("${scriptsLine(s.check.scripts)}.")

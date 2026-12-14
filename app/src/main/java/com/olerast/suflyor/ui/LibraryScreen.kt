@@ -68,6 +68,7 @@ fun LibraryScreen(
     var showMenu by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<ScriptRepository.Meta?>(null) }
     var showUpdate by remember { mutableStateOf(false) }
+    var showScriptsUpdate by remember { mutableStateOf(false) }
     /** Ids marked for deleting; null = not in selection mode. */
     var selected by remember { mutableStateOf<Set<String>?>(null) }
     var confirmBulk by remember { mutableStateOf(false) }
@@ -110,6 +111,12 @@ fun LibraryScreen(
                         style = MaterialTheme.typography.headlineMedium,
                         modifier = Modifier.weight(1f),
                     )
+                    if (com.olerast.suflyor.BuildConfig.UPDATER) {
+                        // Only the new scripts from GitHub's roteiros folder; the app itself is not touched.
+                        IconButton(onClick = { showScriptsUpdate = true }) {
+                            Ic(R.drawable.ic_download, "Baixar roteiros novos", tint = Palette.Accent)
+                        }
+                    }
                     IconButton(onClick = onSettings) {
                         Ic(R.drawable.ic_settings, stringResource(R.string.settings_title), tint = Palette.TextSecondary)
                     }
@@ -150,6 +157,14 @@ fun LibraryScreen(
                                 },
                             )
                             if (com.olerast.suflyor.BuildConfig.UPDATER) {
+                                DropdownMenuItem(
+                                    text = { Text("Baixar só roteiros novos") },
+                                    leadingIcon = { Ic(R.drawable.ic_download, null, tint = Palette.Accent, size = 20.dp) },
+                                    onClick = {
+                                        showMenu = false
+                                        showScriptsUpdate = true
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Atualizar app e roteiros") },
                                     leadingIcon = { Ic(R.drawable.ic_replay, null, tint = Palette.Accent, size = 20.dp) },
@@ -274,6 +289,7 @@ fun LibraryScreen(
     }
 
     if (showUpdate) UpdateDialog(onDismiss = { showUpdate = false })
+    if (showScriptsUpdate) UpdateDialog(scriptsOnly = true, onDismiss = { showScriptsUpdate = false })
 
     val bulk = selected
     if (confirmBulk && bulk != null) {
