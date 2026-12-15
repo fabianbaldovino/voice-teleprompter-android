@@ -47,8 +47,9 @@ import java.net.URI
  *   signing key), so it installs over the app and keeps the scripts;
  * - the scripts: every .txt in the repository's roteiros/ folder. A new file is added to the library, a changed file
  *   replaces the script it made before. A script deleted in the app counts as not downloaded, so it comes back on the
- *   next sync while its file is still in roteiros/ (delete the file from GitHub to stop that). Every list has a
- *   checkbox per file, so any one of them can be downloaded again or deleted from GitHub on its own.
+ *   next sync while its file is still in roteiros/. Every list has a checkbox per file: the ticked ones can be
+ *   downloaded, or deleted from this phone's list. A deleted file is no longer offered (until it changes on GitHub)
+ *   but stays in the repository, so no GitHub key is needed and "Roteiros no GitHub" can still download it.
  * Texts are Portuguese only: this exists only in the fork's own build.
  */
 object AppUpdater {
@@ -58,11 +59,13 @@ object AppUpdater {
     private const val ASSET = "Suflyor-atualizacao.apk"
     private const val FOLDER = "roteiros"
     private const val PREFS = "roteiros_sync"
+    /** path -> sha of the files deleted from the list on this phone. */
+    private const val PREFS_DELETED = "roteiros_apagados"
 
     data class Release(val build: Int, val url: String, val notes: String)
 
-    /** One file of roteiros/ that is new or changed since the last sync. */
-    data class RemoteScript(val path: String, val name: String, val sha: String, val isNew: Boolean)
+    /** One file of roteiros/. isNew = not in the library; deleted = taken off this phone's list in this version. */
+    data class RemoteScript(val path: String, val name: String, val sha: String, val isNew: Boolean, val deleted: Boolean)
 
     data class Check(val release: Release?, val scripts: List<RemoteScript>) {
         val hasNews get() = release != null || scripts.isNotEmpty()
@@ -98,9 +101,10 @@ object AppUpdater {
         return best?.takeIf { it.build > BuildConfig.BUILD_NUMBER }
     }
 
-    /** Every script file now in roteiros/ on GitHub; isNew = never downloaded to this phone. Network: off the main thread. */
+    /** Every script file now in roteiros/ on GitHub. Network: off the main thread. */
     fun remoteScripts(context: Context): List<RemoteScript> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val deleted = context.getSharedPreferences(PREFS_DELETED, Context.MODE_PRIVATE)
         // No folder (every script was deleted from GitHub): nothing there.
         val arr = try {
             JSONArray(get("https://api.github.com/repos/$REPO/contents/$FOLDER?ref=$BRANCH"))
@@ -109,7 +113,11 @@ object AppUpdater {
         }
         return (0 until arr.length()).map { arr.getJSONObject(it) }
             .filter { it.optString("type") == "file" && it.optString("name").endsWith(".txt") }
-            .map { o -> RemoteScript(o.getString("path"), o.getString("name"), o.getString("sha"), inLibrary(prefs.getString(o.getString("path"), null)) == null) }
+            .map { o ->
+                val path = o.getString("path")
+                val sha = o.getString("sha")
+                RemoteScript(path, o.getString("name"), sha, inLibrary(prefs.getString(path, null)) == null, deleted.getString(path, null) == sha)
+            }
             .sortedBy { it.name }
     }
 
@@ -122,7 +130,7 @@ object AppUpdater {
         inLibrary(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(s.path, null))?.substringAfter('|') == s.sha
 
     private fun changedScripts(context: Context): List<RemoteScript> =
-        remoteScripts(context).filterNot { isDownloaded(context, it) }
+        remoteScripts(context).filterNot { it.deleted || isDownloaded(context, it) }
 
     /** Network: call off the main thread. */
     fun check(context: Context): Check = Check(newerRelease(), changedScripts(context))
@@ -139,6 +147,12 @@ object AppUpdater {
 
     fun clearNews() {
         news = null
+    }
+
+    /** Keeps the news card in step after files are downloaded or deleted from the list. */
+    private fun dropFromNews(scripts: List<RemoteScript>) {
+        val paths = scripts.map { it.path }.toSet()
+        news = news?.let { n -> n.copy(scripts = n.scripts.filterNot { it.path in paths }) }
     }
 
     /** "[Reel 11. Título]" on the first line is the title; the rest is the script, one paragraph per line. */
@@ -160,57 +174,25 @@ object AppUpdater {
             }
         }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val deleted = context.getSharedPreferences(PREFS_DELETED, Context.MODE_PRIVATE)
         return texts.filterIndexed { i, (s, text) ->
             val doc = parseScript(text, s.name.removeSuffix(".txt"))
             if (doc.paragraphs.isEmpty()) return@filterIndexed false
             val oldId = prefs.getString(s.path, null)?.substringBefore('|')
             val id = App.instance.scripts.putSynced(oldId, doc, order = i) ?: return@filterIndexed false
             prefs.edit().putString(s.path, "$id|${s.sha}").apply()
+            deleted.edit().remove(s.path).apply()
             true
-        }.map { it.first }
+        }.map { it.first }.also { dropFromNews(it) }
     }
 
-    /**
-     * GitHub token for deleting files from roteiros/. Typed once by the user and kept only in this app's private
-     * storage: never in the APK, which is public in the releases.
-     */
-    fun token(context: Context): String? = context.getSharedPreferences(PREFS_TOKEN, Context.MODE_PRIVATE).getString("token", null)
-
-    fun saveToken(context: Context, token: String?) {
-        context.getSharedPreferences(PREFS_TOKEN, Context.MODE_PRIVATE).edit().putString("token", token).apply()
+    /** Takes the files off this phone's list: no longer offered until they change on GitHub. Their scripts stay in the app. */
+    fun deleteFromList(context: Context, scripts: List<RemoteScript>) {
+        val edit = context.getSharedPreferences(PREFS_DELETED, Context.MODE_PRIVATE).edit()
+        scripts.forEach { edit.putString(it.path, it.sha) }
+        edit.apply()
+        dropFromNews(scripts)
     }
-
-    class BadToken : Exception()
-
-    /** Deletes the files from the repository's roteiros/ (one commit each). Network: call off the main thread. */
-    fun deleteFromGitHub(context: Context, token: String, scripts: List<RemoteScript>) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        for (s in scripts) {
-            val conn = URI("https://api.github.com/repos/$REPO/contents/${s.path}").toURL().openConnection() as HttpURLConnection
-            conn.requestMethod = "DELETE"
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 20_000
-            conn.doOutput = true
-            conn.setRequestProperty("Accept", "application/vnd.github+json")
-            conn.setRequestProperty("Authorization", "Bearer $token")
-            conn.setRequestProperty("Content-Type", "application/json")
-            val body = org.json.JSONObject()
-                .put("message", "Remove ${s.name}: já baixado no app")
-                .put("sha", s.sha)
-                .put("branch", BRANCH)
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            when (conn.responseCode) {
-                200 -> {}
-                404 -> {} // already gone
-                401, 403 -> throw BadToken()
-                else -> throw IllegalStateException("GitHub respondeu ${conn.responseCode}")
-            }
-            // Gone from GitHub: a file uploaded again later under the same name counts as new.
-            prefs.edit().remove(s.path).apply()
-        }
-    }
-
-    private const val PREFS_TOKEN = "github_token"
 
     private fun apkFile(context: Context, build: Int) = File(File(context.cacheDir, "updates"), "build-$build.apk")
 
@@ -262,17 +244,14 @@ object AppUpdater {
 }
 
 
+
 private sealed interface UpdateState {
     data object Checking : UpdateState
     data object UpToDate : UpdateState
     data class Found(val check: AppUpdater.Check) : UpdateState
     data object SyncingScripts : UpdateState
     data class ScriptsDone(val count: Int) : UpdateState
-    /** After the download: which of the saved files to delete from GitHub? Then the app update, if there is one. */
-    data class AskDelete(val saved: List<AppUpdater.RemoteScript>, val release: AppUpdater.Release?) : UpdateState
-    data class AskToken(val ask: AskDelete, val toDelete: List<AppUpdater.RemoteScript>, val wrong: Boolean) : UpdateState
-    data object Deleting : UpdateState
-    data class Deleted(val count: Int, val saved: Int) : UpdateState
+    data class DeletedFromList(val count: Int) : UpdateState
     data class Downloading(val progress: Float, val scriptsSaved: Int) : UpdateState
     data class NeedsPermission(val release: AppUpdater.Release) : UpdateState
     data class Failed(val message: String) : UpdateState
@@ -289,8 +268,9 @@ private fun scriptsLine(scripts: List<AppUpdater.RemoteScript>): String {
 
 private fun countLine(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
 
-/** Where a roteiros/ file stands against the library, as fetched. */
+/** Where a roteiros/ file stands against this phone, as fetched. */
 private fun statusOf(context: Context, s: AppUpdater.RemoteScript) = when {
+    s.deleted -> "apagado da lista"
     s.isNew -> "não está no app"
     AppUpdater.isDownloaded(context, s) -> "já está no app"
     else -> "mudou no GitHub"
@@ -326,21 +306,12 @@ private fun ScriptChecklist(
     }
 }
 
+/** "Apagar N": takes the ticked files off this phone's list, no confirmation and no GitHub key. */
 @Composable
-private fun TokenField(wrong: Boolean, value: String, onValue: (String) -> Unit) {
-    Text(
-        if (wrong) "O GitHub recusou essa chave. Confira se ela tem permissão de escrita em Contents e cole de novo."
-        else "Para apagar do GitHub, o app precisa de uma chave sua. Crie em github.com > Settings > Developer settings > Fine-grained tokens, só para o repositório voice-teleprompter-android, com Contents em Read and write. Cole aqui uma vez: ela fica guardada só neste celular.",
-    )
-    Spacer(Modifier.height(10.dp))
-    androidx.compose.material3.OutlinedTextField(
-        value = value,
-        onValueChange = { onValue(it.trim()) },
-        singleLine = true,
-        label = { Text("github_pat_…") },
-        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-        modifier = Modifier.fillMaxWidth(),
-    )
+private fun DeleteButton(chosen: List<AppUpdater.RemoteScript>, onClick: () -> Unit) {
+    TextButton(enabled = chosen.isNotEmpty(), onClick = onClick) {
+        Text(if (chosen.isEmpty()) "Apagar" else "Apagar ${chosen.size}", color = if (chosen.isEmpty()) Palette.TextMuted else Palette.Danger)
+    }
 }
 
 @Composable
@@ -348,7 +319,7 @@ fun UpdateDialog(scriptsOnly: Boolean = false, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateState>(UpdateState.Checking) }
-    // Paths ticked in the list on screen: the scripts to download, then the ones to delete from GitHub.
+    // Paths ticked in the list of new and changed scripts.
     var marked by remember { mutableStateOf(emptySet<String>()) }
 
     LaunchedEffect(Unit) {
@@ -376,55 +347,29 @@ fun UpdateDialog(scriptsOnly: Boolean = false, onDismiss: () -> Unit) {
         }
     }
 
-    /** What comes after the scripts: the app update if there is one, otherwise the summary. */
-    fun finish(release: AppUpdater.Release?, saved: Int, deleted: Int?) {
-        when {
-            release != null -> installApp(release, saved)
-            deleted != null -> state = UpdateState.Deleted(deleted, saved)
-            else -> state = UpdateState.ScriptsDone(saved)
-        }
-    }
-
     fun update(release: AppUpdater.Release?, scripts: List<AppUpdater.RemoteScript>) {
         state = UpdateState.SyncingScripts
         scope.launch {
-            val saved = if (scripts.isEmpty()) emptyList() else runCatching { AppUpdater.syncScripts(context, scripts) }.getOrElse {
+            val saved = if (scripts.isEmpty()) 0 else runCatching { AppUpdater.syncScripts(context, scripts).size }.getOrElse {
                 state = UpdateState.Failed("Não consegui baixar os roteiros. Tente de novo.")
                 return@launch
             }
             AppUpdater.clearNews()
-            if (saved.isEmpty()) {
-                finish(release, 0, null)
-            } else {
-                marked = saved.map { it.path }.toSet()
-                state = UpdateState.AskDelete(saved, release)
-            }
+            if (release != null) installApp(release, saved) else state = UpdateState.ScriptsDone(saved)
         }
     }
 
-    fun deleteRemote(ask: UpdateState.AskDelete, toDelete: List<AppUpdater.RemoteScript>, token: String) {
-        state = UpdateState.Deleting
-        scope.launch {
-            val e = runCatching { withContext(Dispatchers.IO) { AppUpdater.deleteFromGitHub(context, token, toDelete) } }.exceptionOrNull()
-            when {
-                e == null -> {
-                    AppUpdater.saveToken(context, token)
-                    finish(ask.release, ask.saved.size, toDelete.size)
-                }
-                e is AppUpdater.BadToken -> {
-                    AppUpdater.saveToken(context, null)
-                    state = UpdateState.AskToken(ask, toDelete, wrong = true)
-                }
-                else -> state = UpdateState.Failed("Os roteiros estão no app, mas não consegui apagar do GitHub. Tente de novo mais tarde.")
-            }
-        }
+    /** The rest of the list stays on screen; with nothing left, the summary. */
+    fun deleteFromList(check: AppUpdater.Check, chosen: List<AppUpdater.RemoteScript>) {
+        AppUpdater.deleteFromList(context, chosen)
+        val rest = check.copy(scripts = check.scripts - chosen.toSet())
+        marked = rest.scripts.map { it.path }.toSet()
+        state = if (rest.hasNews) UpdateState.Found(rest) else UpdateState.DeletedFromList(chosen.size)
     }
 
-    var tokenInput by remember { mutableStateOf("") }
     val s = state
-    val busy = s is UpdateState.Downloading || s is UpdateState.SyncingScripts || s is UpdateState.Deleting
+    val busy = s is UpdateState.Downloading || s is UpdateState.SyncingScripts
     AlertDialog(
-        // A tap outside the delete question keeps the files on GitHub: "Roteiros no GitHub" in the menu deletes them later.
         onDismissRequest = { if (!busy) onDismiss() },
         containerColor = Palette.Surface,
         title = {
@@ -433,9 +378,7 @@ fun UpdateDialog(scriptsOnly: Boolean = false, onDismiss: () -> Unit) {
                     is UpdateState.Found -> "Tem novidade"
                     UpdateState.UpToDate -> if (scriptsOnly) "Nenhum roteiro novo" else "Está tudo atualizado"
                     is UpdateState.ScriptsDone -> "Roteiros atualizados"
-                    is UpdateState.AskDelete -> "Apagar do GitHub?"
-                    is UpdateState.AskToken -> "Chave do GitHub"
-                    is UpdateState.Deleted -> "Pronto"
+                    is UpdateState.DeletedFromList -> "Pronto"
                     is UpdateState.Failed -> "Não deu certo"
                     else -> "Atualizar"
                 },
@@ -460,28 +403,17 @@ fun UpdateDialog(scriptsOnly: Boolean = false, onDismiss: () -> Unit) {
                             Spacer(Modifier.height(8.dp))
                         }
                         if (s.check.scripts.isNotEmpty()) {
-                            Text("${scriptsLine(s.check.scripts)}. Marque os que quer baixar.")
+                            Text("${scriptsLine(s.check.scripts)}. Marque e escolha: Baixar traz para o app, Apagar tira da lista.")
                             ScriptChecklist(s.check.scripts, marked, { marked = it }) { statusOf(context, it) }
                         }
                     }
-                    UpdateState.SyncingScripts, UpdateState.Deleting -> {
-                        Text(if (s == UpdateState.Deleting) "Apagando do GitHub…" else "Baixando os roteiros…")
+                    UpdateState.SyncingScripts -> {
+                        Text("Baixando os roteiros…")
                         Spacer(Modifier.height(12.dp))
                         LinearProgressIndicator(Modifier.fillMaxWidth(), color = Palette.Accent)
                     }
                     is UpdateState.ScriptsDone -> Text(countLine(s.count, "roteiro foi salvo", "roteiros foram salvos") + " na biblioteca.")
-                    is UpdateState.AskDelete -> {
-                        Text(
-                            countLine(s.saved.size, "roteiro foi salvo", "roteiros foram salvos") +
-                                " no app. Marque os que quer apagar da pasta roteiros do GitHub.",
-                        )
-                        ScriptChecklist(s.saved, marked, { marked = it }) { "salvo no app" }
-                    }
-                    is UpdateState.AskToken -> TokenField(s.wrong, tokenInput) { tokenInput = it }
-                    is UpdateState.Deleted -> Text(
-                        countLine(s.saved, "roteiro salvo", "roteiros salvos") + " no app e " +
-                            countLine(s.count, "apagado", "apagados") + " do GitHub.",
-                    )
+                    is UpdateState.DeletedFromList -> Text(countLine(s.count, "roteiro apagado", "roteiros apagados") + " da lista.")
                     is UpdateState.Downloading -> {
                         if (s.scriptsSaved > 0) Text("Roteiros salvos: ${s.scriptsSaved}.")
                         Text("Baixando o app… ${(s.progress * 100).toInt()}%")
@@ -510,34 +442,23 @@ fun UpdateDialog(scriptsOnly: Boolean = false, onDismiss: () -> Unit) {
                         )
                     }
                 }
-                is UpdateState.AskDelete -> {
-                    val chosen = s.saved.filter { it.path in marked }
-                    TextButton(enabled = chosen.isNotEmpty(), onClick = {
-                        val token = AppUpdater.token(context)
-                        if (token != null) deleteRemote(s, chosen, token) else state = UpdateState.AskToken(s, chosen, wrong = false)
-                    }) {
-                        Text(if (chosen.isEmpty()) "Apagar" else "Apagar ${chosen.size}", color = if (chosen.isEmpty()) Palette.TextMuted else Palette.Danger)
-                    }
-                }
-                is UpdateState.AskToken -> TextButton(onClick = { if (tokenInput.isNotBlank()) deleteRemote(s.ask, s.toDelete, tokenInput) }) {
-                    Text("Apagar", color = Palette.Danger)
-                }
                 is UpdateState.NeedsPermission -> TextButton(onClick = { installApp(s.release, 0) }) {
                     Text("Instalar", color = Palette.Accent)
                 }
-                is UpdateState.Downloading, UpdateState.Checking, UpdateState.SyncingScripts, UpdateState.Deleting -> {}
+                is UpdateState.Downloading, UpdateState.Checking, UpdateState.SyncingScripts -> {}
                 else -> TextButton(onClick = onDismiss) { Text("OK", color = Palette.Text) }
             }
         },
         dismissButton = {
             when (s) {
-                is UpdateState.AskDelete -> TextButton(onClick = { finish(s.release, s.saved.size, null) }) {
-                    Text("Manter no GitHub", color = Palette.Text)
+                is UpdateState.Found -> Row {
+                    TextButton(onClick = onDismiss) { Text("Cancelar", color = Palette.Text) }
+                    if (s.check.scripts.isNotEmpty()) {
+                        val chosen = s.check.scripts.filter { it.path in marked }
+                        DeleteButton(chosen) { deleteFromList(s.check, chosen) }
+                    }
                 }
-                is UpdateState.AskToken -> TextButton(onClick = { finish(s.ask.release, s.ask.saved.size, null) }) {
-                    Text("Agora não", color = Palette.Text)
-                }
-                is UpdateState.Found, is UpdateState.NeedsPermission, UpdateState.Checking -> TextButton(onClick = onDismiss) {
+                is UpdateState.NeedsPermission, UpdateState.Checking -> TextButton(onClick = onDismiss) {
                     Text("Cancelar", color = Palette.Text)
                 }
                 else -> {}
@@ -549,20 +470,18 @@ fun UpdateDialog(scriptsOnly: Boolean = false, onDismiss: () -> Unit) {
 private sealed interface RemoteState {
     data object Loading : RemoteState
     data class Listing(val scripts: List<AppUpdater.RemoteScript>) : RemoteState
-    data class AskToken(val toDelete: List<AppUpdater.RemoteScript>, val wrong: Boolean) : RemoteState
-    data class Working(val message: String) : RemoteState
+    data object Downloading : RemoteState
     data class Done(val message: String) : RemoteState
     data class Failed(val message: String) : RemoteState
 }
 
-/** "Roteiros no GitHub": every file in roteiros/ now, to pick and download to the app or delete from the repository. */
+/** "Roteiros no GitHub": every file in roteiros/ now, to pick and download to the app or delete from the list. */
 @Composable
 fun GitHubScriptsDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<RemoteState>(RemoteState.Loading) }
     var marked by remember { mutableStateOf(emptySet<String>()) }
-    var tokenInput by remember { mutableStateOf("") }
 
     fun load() {
         state = RemoteState.Loading
@@ -577,44 +496,27 @@ fun GitHubScriptsDialog(onDismiss: () -> Unit) {
     LaunchedEffect(Unit) { load() }
 
     fun download(list: List<AppUpdater.RemoteScript>) {
-        state = RemoteState.Working("Baixando os roteiros…")
+        state = RemoteState.Downloading
         scope.launch {
             state = runCatching { AppUpdater.syncScripts(context, list) }.fold(
-                onSuccess = { saved ->
-                    AppUpdater.clearNews()
-                    RemoteState.Done(countLine(saved.size, "roteiro salvo", "roteiros salvos") + " na biblioteca.")
-                },
+                onSuccess = { RemoteState.Done(countLine(it.size, "roteiro salvo", "roteiros salvos") + " na biblioteca.") },
                 onFailure = { RemoteState.Failed("Não consegui baixar os roteiros. Tente de novo.") },
             )
         }
     }
 
-    fun delete(list: List<AppUpdater.RemoteScript>, token: String) {
-        state = RemoteState.Working("Apagando do GitHub…")
-        scope.launch {
-            val e = runCatching { withContext(Dispatchers.IO) { AppUpdater.deleteFromGitHub(context, token, list) } }.exceptionOrNull()
-            when {
-                e == null -> {
-                    AppUpdater.saveToken(context, token)
-                    state = RemoteState.Done(countLine(list.size, "roteiro apagado", "roteiros apagados") + " do GitHub.")
-                }
-                e is AppUpdater.BadToken -> {
-                    AppUpdater.saveToken(context, null)
-                    state = RemoteState.AskToken(list, wrong = true)
-                }
-                else -> state = RemoteState.Failed("Não consegui apagar do GitHub. Tente de novo mais tarde.")
-            }
-        }
+    fun delete(list: List<AppUpdater.RemoteScript>) {
+        AppUpdater.deleteFromList(context, list)
+        state = RemoteState.Done(countLine(list.size, "roteiro apagado", "roteiros apagados") + " da lista.")
     }
 
     val s = state
     AlertDialog(
-        onDismissRequest = { if (s !is RemoteState.Working && s !is RemoteState.AskToken) onDismiss() },
+        onDismissRequest = { if (s != RemoteState.Downloading) onDismiss() },
         containerColor = Palette.Surface,
         title = {
             Text(
                 when (s) {
-                    is RemoteState.AskToken -> "Chave do GitHub"
                     is RemoteState.Done -> "Pronto"
                     is RemoteState.Failed -> "Não deu certo"
                     else -> "Roteiros no GitHub"
@@ -624,8 +526,8 @@ fun GitHubScriptsDialog(onDismiss: () -> Unit) {
         text = {
             Column {
                 when (s) {
-                    RemoteState.Loading, is RemoteState.Working -> {
-                        Text(if (s is RemoteState.Working) s.message else "Lendo a pasta roteiros do GitHub…")
+                    RemoteState.Loading, RemoteState.Downloading -> {
+                        Text(if (s == RemoteState.Downloading) "Baixando os roteiros…" else "Lendo a pasta roteiros do GitHub…")
                         Spacer(Modifier.height(12.dp))
                         LinearProgressIndicator(Modifier.fillMaxWidth(), color = Palette.Accent)
                     }
@@ -633,13 +535,12 @@ fun GitHubScriptsDialog(onDismiss: () -> Unit) {
                         Text("A pasta roteiros do GitHub está vazia.")
                     } else {
                         Text(
-                            "Marque os roteiros e escolha: baixar para o app (o que já está no app é substituído pela versão do GitHub) ou apagar do GitHub (o que está no app continua no app).",
+                            "Marque e escolha: Baixar traz para o app (o que já está no app fica com a versão do GitHub). Apagar tira da lista de novidades; o que já está no app continua no app.",
                             color = Palette.TextSecondary,
                         )
                         Spacer(Modifier.height(8.dp))
                         ScriptChecklist(s.scripts, marked, { marked = it }) { statusOf(context, it) }
                     }
-                    is RemoteState.AskToken -> TokenField(s.wrong, tokenInput) { tokenInput = it }
                     is RemoteState.Done -> Text(s.message)
                     is RemoteState.Failed -> Text(s.message)
                 }
@@ -655,11 +556,8 @@ fun GitHubScriptsDialog(onDismiss: () -> Unit) {
                 } else {
                     TextButton(onClick = onDismiss) { Text("OK", color = Palette.Text) }
                 }
-                is RemoteState.AskToken -> TextButton(onClick = { if (tokenInput.isNotBlank()) delete(s.toDelete, tokenInput) }) {
-                    Text("Apagar", color = Palette.Danger)
-                }
                 is RemoteState.Done -> TextButton(onClick = { load() }) { Text("Ver a pasta", color = Palette.Accent) }
-                RemoteState.Loading, is RemoteState.Working -> {}
+                RemoteState.Loading, RemoteState.Downloading -> {}
                 is RemoteState.Failed -> TextButton(onClick = onDismiss) { Text("OK", color = Palette.Text) }
             }
         },
@@ -667,19 +565,12 @@ fun GitHubScriptsDialog(onDismiss: () -> Unit) {
             when (s) {
                 is RemoteState.Listing -> Row {
                     TextButton(onClick = onDismiss) { Text("Cancelar", color = Palette.Text) }
-                    val list = s.scripts.filter { it.path in marked }
                     if (s.scripts.isNotEmpty()) {
-                        TextButton(enabled = list.isNotEmpty(), onClick = {
-                            val token = AppUpdater.token(context)
-                            if (token != null) delete(list, token) else state = RemoteState.AskToken(list, wrong = false)
-                        }) {
-                            Text(if (list.isEmpty()) "Apagar" else "Apagar ${list.size}", color = if (list.isEmpty()) Palette.TextMuted else Palette.Danger)
-                        }
+                        val list = s.scripts.filter { it.path in marked }
+                        DeleteButton(list) { delete(list) }
                     }
                 }
-                is RemoteState.AskToken, is RemoteState.Done -> TextButton(onClick = onDismiss) {
-                    Text(if (s is RemoteState.Done) "Fechar" else "Cancelar", color = Palette.Text)
-                }
+                is RemoteState.Done -> TextButton(onClick = onDismiss) { Text("Fechar", color = Palette.Text) }
                 else -> {}
             }
         },
