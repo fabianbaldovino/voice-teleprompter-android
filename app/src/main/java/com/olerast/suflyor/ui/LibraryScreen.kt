@@ -159,8 +159,8 @@ fun LibraryScreen(
                             )
                             if (com.olerast.suflyor.BuildConfig.UPDATER) {
                                 DropdownMenuItem(
-                                    text = { Text("Roteiros no GitHub (apagar)") },
-                                    leadingIcon = { Ic(R.drawable.ic_delete, null, tint = Palette.TextSecondary, size = 20.dp) },
+                                    text = { Text("Roteiros no GitHub (escolher)") },
+                                    leadingIcon = { Ic(R.drawable.ic_file, null, tint = Palette.TextSecondary, size = 20.dp) },
                                     onClick = {
                                         showMenu = false
                                         showGitHubScripts = true
