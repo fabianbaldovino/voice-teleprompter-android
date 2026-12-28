@@ -56,6 +56,7 @@
     <string name="overlay_tune_width">Breite</string>
     <string name="overlay_tune_background">Hintergrund</string>
     <string name="overlay_tune_speed">Tempo</string>
+    <string name="overlay_tune_follows_voice">Tempo: folgt deiner Stimme</string>
     <string name="overlay_tune_margin_start">Links</string>
     <string name="overlay_tune_margin_end">Rechts</string>
 

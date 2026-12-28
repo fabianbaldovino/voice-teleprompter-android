@@ -49,6 +49,7 @@
     <string name="overlay_tune_width">Ширина</string>
     <string name="overlay_tune_background">Фон</string>
     <string name="overlay_tune_speed">Скорость</string>
+    <string name="overlay_tune_follows_voice">Скорость: следует за голосом</string>
     <string name="overlay_tune_margin_start">Слева</string>
     <string name="overlay_tune_margin_end">Справа</string>
 

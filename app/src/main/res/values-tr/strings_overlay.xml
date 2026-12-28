@@ -50,6 +50,7 @@
     <string name="overlay_tune_width">Genişlik</string>
     <string name="overlay_tune_background">Arka plan</string>
     <string name="overlay_tune_speed">Hız</string>
+    <string name="overlay_tune_follows_voice">Hız: sesinizi takip eder</string>
     <string name="overlay_tune_margin_start">Sol</string>
     <string name="overlay_tune_margin_end">Sağ</string>
 
