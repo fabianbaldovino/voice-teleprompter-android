@@ -56,6 +56,7 @@
     <string name="overlay_tune_width">Larghezza</string>
     <string name="overlay_tune_background">Sfondo</string>
     <string name="overlay_tune_speed">Velocità</string>
+    <string name="overlay_tune_follows_voice">Velocità: segue la tua voce</string>
     <string name="overlay_tune_margin_start">Sinistro</string>
     <string name="overlay_tune_margin_end">Destro</string>
 

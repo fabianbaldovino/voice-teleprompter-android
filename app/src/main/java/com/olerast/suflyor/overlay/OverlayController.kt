@@ -34,6 +34,7 @@ import com.olerast.suflyor.App
 import com.olerast.suflyor.R
 import com.olerast.suflyor.diag.DiagLog
 import com.olerast.suflyor.session.SessionEngine
+import com.olerast.suflyor.ui.scrollLabel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,7 +80,8 @@ class OverlayController(private val context: Context, private val windowType: In
     private lateinit var diag: TextView
     private lateinit var grabber: FrameLayout
     private lateinit var pauseBtn: ImageView
-    private lateinit var modeBtn: ImageView
+    private lateinit var modeIcon: ImageView
+    private lateinit var modeName: TextView
 
     /** "Aa" opens the window's view options beneath the buttons. */
     private lateinit var tuneRow: View
@@ -90,6 +92,10 @@ class OverlayController(private val context: Context, private val windowType: In
     /** "Lines" means nothing sideways, where the text fills the window's height: there the same place holds "Width". */
     private var linesGroup: View? = null
     private var widthGroup: View? = null
+
+    /** The speed does nothing while the text follows the voice: the same place then says so. */
+    private lateinit var speedGroup: View
+    private lateinit var followsVoice: View
     private lateinit var background: GradientDrawable
 
     private var bubble: View? = null
@@ -149,15 +155,13 @@ class OverlayController(private val context: Context, private val windowType: In
             setTextColor(Color.argb(200, 255, 255, 255))
             textSize = 11f
             maxLines = 1
-            // Shares the row with eight buttons: on narrow phones only ~40dp are left for it.
+            // Shares the row with eight buttons: on narrow phones little is left for it.
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(6), 0, dp(4), 0)
         }
         level = LevelBar(context)
         pauseBtn = icon(R.drawable.ic_pause, R.string.common_cd_pause) { app.engine.togglePause() }
-        modeBtn = icon(R.drawable.ic_mic, R.string.common_cd_scroll_mode) {
-            app.engine.setScroll(app.engine.state.scroll.next())
-        }
+        val modeBtn = buildModeButton()
         val status = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
@@ -174,6 +178,7 @@ class OverlayController(private val context: Context, private val windowType: In
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), 0, dp(6), 0)
             addView(status, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(icon(R.drawable.ic_replay, R.string.common_cd_restart) { app.engine.restart() })
             addView(icon(R.drawable.ic_up, R.string.common_cd_line_back) { app.engine.stepLine(-1) })
             addView(pauseBtn)
             addView(icon(R.drawable.ic_down, R.string.common_cd_line_forward) { app.engine.stepLine(1) })
@@ -541,7 +546,12 @@ class OverlayController(private val context: Context, private val windowType: In
         level.setLevel(s.levelDb, muted)
         pauseBtn.setImageResource(if (s.paused) R.drawable.ic_play else R.drawable.ic_pause)
         pauseBtn.contentDescription = context.getString(if (s.paused) R.string.common_cd_resume else R.string.common_cd_pause)
-        modeBtn.setImageResource(s.scroll.icon)
+        modeIcon.setImageResource(s.scroll.icon)
+        modeName.setText(scrollLabel(s.scroll))
+        // Without a working microphone voice mode moves at the set speed too, so the speed stays adjustable then.
+        val byVoice = s.scroll == SessionEngine.Scroll.VOICE && !s.autoFallback && !s.micFailed
+        speedGroup.visibility = if (byVoice) View.INVISIBLE else View.VISIBLE
+        followsVoice.visibility = if (byVoice) View.VISIBLE else View.GONE
         val red = Color.rgb(255, 80, 80)
         val (color, label) = when {
             s.starting || s.loadingModel -> Color.GRAY to R.string.overlay_status_starting
@@ -607,7 +617,7 @@ class OverlayController(private val context: Context, private val windowType: In
             addView(
                 row(
                     tuneGroup(R.string.overlay_tune_background, { "${s.overlayAlpha}%" }, { changeAlpha(-8) }, { changeAlpha(8) }),
-                    tuneGroup(R.string.overlay_tune_speed, { "${s.autoScrollWpm}" }, { changeSpeed(-10) }, { changeSpeed(10) }),
+                    buildSpeedControl(),
                 ),
             )
             addView(
@@ -617,6 +627,48 @@ class OverlayController(private val context: Context, private val windowType: In
                 ),
             )
             addView(buildMirrorControl())
+        }
+    }
+
+    private fun buildSpeedControl(): View {
+        speedGroup = tuneGroup(R.string.overlay_tune_speed, { "${app.settings.autoScrollWpm}" }, { changeSpeed(-10) }, { changeSpeed(10) })
+        followsVoice = TextView(context).apply {
+            setText(R.string.overlay_tune_follows_voice)
+            setTextColor(Color.argb(170, 255, 255, 255))
+            textSize = 11f
+            maxLines = 2
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(2), 0)
+            visibility = View.GONE
+        }
+        return FrameLayout(context).apply {
+            addView(speedGroup)
+            addView(followsVoice, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+    }
+
+    /** The mode is named, not only drawn: which one is on decides whether the voice or the speed moves the text. */
+    private fun buildModeButton(): View {
+        modeIcon = ImageView(context).apply {
+            imageTintList = ColorStateList.valueOf(Color.WHITE)
+            scaleType = ImageView.ScaleType.CENTER
+        }
+        modeName = TextView(context).apply {
+            setTextColor(Color.argb(200, 255, 255, 255))
+            textSize = 8f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+        }
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            contentDescription = context.getString(R.string.common_cd_scroll_mode)
+            background = ripple()
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(40))
+            addView(modeIcon, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(24)))
+            addView(modeName, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            setOnClickListener { app.engine.setScroll(app.engine.state.scroll.next()) }
         }
     }
 

@@ -56,6 +56,7 @@
     <string name="overlay_tune_width">Bredd</string>
     <string name="overlay_tune_background">Bakgrund</string>
     <string name="overlay_tune_speed">Hastighet</string>
+    <string name="overlay_tune_follows_voice">Hastighet: följer din röst</string>
     <string name="overlay_tune_margin_start">Vänster</string>
     <string name="overlay_tune_margin_end">Höger</string>
 

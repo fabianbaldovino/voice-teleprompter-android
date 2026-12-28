@@ -56,6 +56,7 @@
     <string name="overlay_tune_width">Largeur</string>
     <string name="overlay_tune_background">Arrière-plan</string>
     <string name="overlay_tune_speed">Vitesse</string>
+    <string name="overlay_tune_follows_voice">Vitesse : suit votre voix</string>
     <string name="overlay_tune_margin_start">Gauche</string>
     <string name="overlay_tune_margin_end">Droite</string>
 

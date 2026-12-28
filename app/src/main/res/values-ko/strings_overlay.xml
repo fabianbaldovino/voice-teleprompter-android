@@ -49,6 +49,7 @@
     <string name="overlay_tune_width">너비</string>
     <string name="overlay_tune_background">배경</string>
     <string name="overlay_tune_speed">속도</string>
+    <string name="overlay_tune_follows_voice">속도: 음성을 따라감</string>
     <string name="overlay_tune_margin_start">왼쪽</string>
     <string name="overlay_tune_margin_end">오른쪽</string>
 
