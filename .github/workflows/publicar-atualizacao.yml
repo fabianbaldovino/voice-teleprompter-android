@@ -1,0 +1,108 @@
+# Publishes the build that "Atualizar app" (library menu) offers, without the PC: the same as
+# scripts/publicar-atualizacao.ps1. Started by hand (Actions > Publicar atualizacao > Run workflow).
+# Needs the secret ATUALIZACAO_KEYSTORE_BASE64: the PC's %USERPROFILE%\.android\debug.keystore in base64. An APK signed
+# with any other key would be offered by the app and then refused by Android, so it is never published.
+name: Publicar atualizacao
+
+on:
+  workflow_dispatch:
+    inputs:
+      notas:
+        description: "O que mudou nesta versao"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publicar-atualizacao
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write # create the release and upload the APK
+    env:
+      # SHA-256 of the certificate that signed build-181, the app installed on the phone.
+      EXPECTED_CERT_SHA256: 5448f76df080975cfed08760cfbbac7051606e1cbaa59ba4ea248d5dc4b5fd57
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The build number is the commit count: a shallow clone would give 1.
+          fetch-depth: 0
+
+      - name: Check that this build is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-$(git rev-list --count HEAD)"
+          tags="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName')"
+          if grep -qx "$tag" <<< "$tags"; then
+            echo "::error::$tag is already published; it needs a new commit"
+            exit 1
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Restore the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ATUALIZACAO_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::The ATUALIZACAO_KEYSTORE_BASE64 secret is not set"
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$RUNNER_TEMP/android-home"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-home/debug.keystore"
+          # Fails in seconds on a wrong key instead of after the whole build.
+          found="$(keytool -exportcert -keystore "$RUNNER_TEMP/android-home/debug.keystore" -storepass android \
+            -alias androiddebugkey | sha256sum | cut -d' ' -f1)"
+          if [ "$found" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::The key in the secret is not the one that signed the installed app"
+            exit 1
+          fi
+
+      # No cache: the APK is built only from this source and freshly verified downloads.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+
+      - name: Test and build
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/android-home
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug
+
+      - name: Delete the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/android-home/debug.keystore"
+
+      - name: Check the signature
+        run: |
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          "$tools/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee certs.txt
+          if ! grep -qi "certificate SHA-256 digest: $EXPECTED_CERT_SHA256" certs.txt; then
+            echo "::error::The APK is not signed with the key of the installed app"
+            exit 1
+          fi
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTAS: ${{ inputs.notas }}
+        run: |
+          # The app looks for exactly this file name.
+          cp app/build/outputs/apk/debug/app-debug.apk Suflyor-atualizacao.apk
+          gh release create "$TAG" Suflyor-atualizacao.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Atualização $TAG" --notes "${NOTAS:-$(git log -1 --pretty=%s)}" --prerelease
