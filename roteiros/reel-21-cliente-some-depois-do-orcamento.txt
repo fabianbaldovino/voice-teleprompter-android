@@ -1,16 +1,10 @@
 [Reel 21. Por que meu cliente some depois de pedir orçamento?]
 Por que o meu cliente some depois de pedir orçamento?
-Vou inventar uma cliente, a Renata. Ela quer arrumar o banheiro da avó.
-Pede o preço pra três empresas.
-A primeira manda um arquivo com um número embaixo.
-A segunda manda outro arquivo, com outro número.
-A terceira liga.
-"Oi, Renata. Me conta, quem usa esse banheiro?"
-Ela fica quieta um segundo.
-"É a minha avó. Ela escorregou lá semana passada."
-"Então vamos começar pelo piso. E eu quero pôr uma barra pra ela segurar."
-A Renata fechou ali mesmo. E ela nem era a mais barata.
-As outras duas estão até hoje achando que perderam no preço.
-Elas nunca souberam que tinha uma avó na história.
-Antes de mandar o próximo orçamento, liga. E pergunta pra quem é.
-Quantos orçamentos você mandou essa semana sem ligar?
+Imagina a Renata. Ela pede preço pra arrumar um banheiro.
+Duas empresas mandam um arquivo com um número.
+A terceira liga: "Quem usa esse banheiro?"
+"A minha avó. Ela escorregou lá."
+"Então vamos pôr uma barra pra ela segurar."
+Fechou na hora. E nem era a mais barata.
+Antes do próximo orçamento, liga.
+Quantos você mandou essa semana sem ligar?
